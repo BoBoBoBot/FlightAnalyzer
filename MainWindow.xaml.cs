@@ -262,7 +262,7 @@ public partial class MainWindow : Window
                     if (panel.IsXAxisUnixTime)
                     {
                         // X 轴是 Unix 绝对时间 → 显示日期时间
-                        panel.VerticalLine.LabelText = TimeAxisFormatter.FormatHoverDateTime(coord.X, panel.CurrentXSpan);
+                        panel.VerticalLine.LabelText = TimeAxisFormatter.FormatHoverDateTime(coord.X, panel.CurrentXSpan, panel.XAxisUnixScale);
                     }
                     else if (panel.IsXAxisTime)
                     {
@@ -285,7 +285,7 @@ public partial class MainWindow : Window
                 if (xAxisCurve != null)
                 {
                     string xStr = panel.IsXAxisUnixTime
-                        ? TimeAxisFormatter.FormatHoverDateTime(mouseX, panel.CurrentXSpan)
+                        ? TimeAxisFormatter.FormatHoverDateTime(mouseX, panel.CurrentXSpan, panel.XAxisUnixScale)
                         : TimeAxisFormatter.FormatHover(mouseX, panel.CurrentXSpan);
                     xAxisCurve.LegendText = $"{xAxisCurve.FileName} - {xAxisCurve.Name}: {xStr}";
                 }
@@ -1175,7 +1175,12 @@ public partial class MainWindow : Window
     {
         bool isUnixCurve = curve.Column.Data.AbsoluteTimeColumns.Contains(curve.Column.Name);
         if (isUnixCurve || panel.IsYAxisUnixTime)
-            return TimeAxisFormatter.FormatHoverDateTime(value, panel.CurrentYSpan);
+        {
+            double scale = curve.Column.Data.AbsoluteTimeScales.TryGetValue(curve.Column.Name, out double sc)
+                ? sc
+                : panel.YAxisUnixScale;
+            return TimeAxisFormatter.FormatHoverDateTime(value, panel.CurrentYSpan, scale);
+        }
 
         bool isTimeCurve = curve.Column.Data.IsTimeColumn(curve.Column.Name);
         if (isTimeCurve || panel.IsYAxisTime)

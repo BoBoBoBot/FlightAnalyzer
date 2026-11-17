@@ -58,6 +58,11 @@ public class FlightData
     public HashSet<string> AbsoluteTimeColumns { get; set; } = new();
 
     /// <summary>
+    /// 绝对时间列的单位换算系数（列名 → 秒 = 值 × 系数）：秒 1、毫秒 1e-3、微秒 1e-6。
+    /// </summary>
+    public Dictionary<string, double> AbsoluteTimeScales { get; set; } = new();
+
+    /// <summary>
     /// 各时间列的绝对时间起始值（列名 → 首行 DateTime）。
     /// 仅当该列原本是 yyyy-MM-dd HH:mm:ss 这类绝对时间时才有记录，
     /// 数值统一按"相对首行的秒数"存储，这里保留原始起点以便还原。

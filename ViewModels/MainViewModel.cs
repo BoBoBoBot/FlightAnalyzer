@@ -158,6 +158,25 @@ public partial class ChartPanel : ObservableObject
     /// <summary>Y 轴是否按 Unix 绝对时间（日期）显示</summary>
     public bool IsYAxisUnixTime { get; private set; }
 
+    /// <summary>Y 轴时间戳单位换算系数（值 × 系数 = 秒）</summary>
+    public double YAxisUnixScale { get; private set; } = 1;
+
+    /// <summary>X 轴时间戳单位换算系数（值 × 系数 = 秒）</summary>
+    public double XAxisUnixScale
+    {
+        get
+        {
+            if (XAxisMode != XAxisMode.ColumnBased || string.IsNullOrEmpty(XAxisColumnName)) return 1;
+
+            foreach (var curve in Curves)
+            {
+                if (curve.Column.Data.AbsoluteTimeScales.TryGetValue(XAxisColumnName, out double scale))
+                    return scale;
+            }
+            return 1;
+        }
+    }
+
     /// <summary>当前 X 轴可视跨度（秒），供悬停标签决定小数位</summary>
     public double CurrentXSpan { get; private set; }
 
@@ -327,6 +346,7 @@ public partial class ChartPanel : ObservableObject
     {
         IsYAxisTime = false;
         IsYAxisUnixTime = false;
+        YAxisUnixScale = 1;
         CurrentYSpan = 0;
         if (Plot == null) return;
 
@@ -365,9 +385,11 @@ public partial class ChartPanel : ObservableObject
         }
 
         bool isUnix = first.Column.Data.AbsoluteTimeColumns.Contains(first.Column.Name);
-        Plot.Axes.Left.TickGenerator = new TimeTickGenerator { UnixTime = isUnix };
+        double unixScale = isUnix && first.Column.Data.AbsoluteTimeScales.TryGetValue(first.Column.Name, out double sc) ? sc : 1;
+        Plot.Axes.Left.TickGenerator = new TimeTickGenerator { UnixTime = isUnix, UnixTimeScale = unixScale };
         IsYAxisTime = true;
         IsYAxisUnixTime = isUnix;
+        YAxisUnixScale = unixScale;
         CurrentYSpan = maxY - minY;
     }
 
@@ -647,7 +669,7 @@ public partial class ChartPanel : ObservableObject
             if (IsXAxisTime && xRange.HasValue)
             {
                 // 时间刻度：随可视范围与面板宽度动态重算（与索引模式的自动刻度行为一致）
-                Plot.Axes.Bottom.TickGenerator = new TimeTickGenerator { UnixTime = IsXAxisUnixTime };
+                Plot.Axes.Bottom.TickGenerator = new TimeTickGenerator { UnixTime = IsXAxisUnixTime, UnixTimeScale = XAxisUnixScale };
             }
             else
             {
@@ -1361,7 +1383,9 @@ public partial class MainViewModel : ObservableObject
 
         var sample = values.Take(Math.Min(100, values.Length)).ToArray();
         if (sample.Any(double.IsNaN)) return;
-        if (!sample.All(v => v >= 1e9 && v <= 1e11)) return;
+
+        double? scale = CsvFlightImportService.DetectUnixTimeScale(sample[0]);
+        if (!scale.HasValue) return;
 
         for (int i = 1; i < sample.Length; i++)
         {
@@ -1369,6 +1393,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         flight.AbsoluteTimeColumns.Add(columnName);
+        flight.AbsoluteTimeScales[columnName] = scale.Value;
         flight.TimeColumns.Add(columnName);
     }
 

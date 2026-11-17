@@ -18,8 +18,11 @@ public class TimeTickGenerator : ScottPlot.ITickGenerator
     /// <summary>每个主刻度区间内的次刻度数量（用于画细网格，与默认数字刻度一致）</summary>
     public int MinorTicksPerInterval { get; set; } = 4;
 
-    /// <summary>位置值是否为 Unix 秒（true 时标签按日期时间显示）</summary>
+    /// <summary>位置值是否为时间戳（true 时标签按日期时间显示）</summary>
     public bool UnixTime { get; set; }
+
+    /// <summary>时间戳单位换算系数（值 × 系数 = 秒）：秒 1、毫秒 1e-3、微秒 1e-6</summary>
+    public double UnixTimeScale { get; set; } = 1;
 
     public ScottPlot.Tick[] Ticks { get; private set; } = [];
 
@@ -47,7 +50,7 @@ public class TimeTickGenerator : ScottPlot.ITickGenerator
 
         for (int attempt = 0; attempt < 4; attempt++)
         {
-            (positions, labels) = TimeAxisFormatter.BuildTicks(range.Min, range.Max, target, UnixTime);
+            (positions, labels) = TimeAxisFormatter.BuildTicks(range.Min, range.Max, target, UnixTime, UnixTimeScale);
             if (positions.Length <= 2) break;
 
             float total = 0;

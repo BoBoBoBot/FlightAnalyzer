@@ -66,6 +66,27 @@ public static class FormulaFunctions
     private static double FloorTo(double x, double significance)
         => significance == 0 ? 0 : Math.Floor(x / significance) * significance;
 
+    /// <summary>DATETIME 系列共用：把年月日时分秒换算成 Unix 秒</summary>
+    private static double BuildUnixSeconds(double[] a)
+    {
+        try
+        {
+            double seconds = a.Length > 5 ? a[5] : 0;
+            var dt = new DateTime(
+                (int)a[0], (int)a[1], (int)a[2],
+                a.Length > 3 ? (int)a[3] : 0,
+                a.Length > 4 ? (int)a[4] : 0,
+                (int)Math.Floor(seconds),
+                DateTimeKind.Local);
+
+            return new DateTimeOffset(dt).ToUnixTimeSeconds() + (seconds - Math.Floor(seconds));
+        }
+        catch
+        {
+            return double.NaN;
+        }
+    }
+
     /// <summary>Unix 秒 → 本地时间</summary>
     private static DateTime ToLocal(double unixSeconds)
         => DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime.AddSeconds(unixSeconds).ToLocalTime();
@@ -131,6 +152,10 @@ public static class FormulaFunctions
                 Example = "MAX(${A}, ${B})", MinArgs = 1, Eval = Max },
         new() { Name = "MEDIAN", Category = "统计", Syntax = "MEDIAN(a, b, ...)", Description = "参数中位数",
                 Example = "MEDIAN(${A}, ${B}, ${C})", MinArgs = 1, Eval = Median },
+        new() { Name = "FIRST", Category = "统计", Syntax = "FIRST(${列名})", Description = "取该列第一个有值的单元格（整列通用，与当前行无关）",
+                Example = "${Altitude} - FIRST(${Altitude})", MinArgs = 1, MaxArgs = 1, Eval = a => a[0] },
+        new() { Name = "LAST", Category = "统计", Syntax = "LAST(${列名})", Description = "取该列最后一个有值的单元格（整列通用，与当前行无关）",
+                Example = "${Altitude} / LAST(${Altitude})", MinArgs = 1, MaxArgs = 1, Eval = a => a[0] },
 
         // ===== 三角函数（弧度）=====
         new() { Name = "SIN", Category = "三角", Syntax = "SIN(x)", Description = "正弦（x 为弧度）",
@@ -154,38 +179,29 @@ public static class FormulaFunctions
 
         // ===== 时间 =====
         new() { Name = "DATETIME", Category = "时间", Syntax = "DATETIME(年, 月, 日[, 时, 分, 秒])",
-                Description = "把日期时间换算成 Unix 时间戳（秒，1970 起算，本地时区）。结果落在 1e9~1e11 区间的列会被当成绝对时间列，坐标轴与图例直接按日期显示",
+                Description = "把日期时间换算成 Unix 时间戳（秒，1970 起算，本地时区）。结果落在时间戳区间的列会被当成绝对时间列，坐标轴与图例直接按日期显示",
                 Example = "DATETIME(2026, 6, 3, 9, 4, 34)", MinArgs = 3, MaxArgs = 6,
-                Eval = a =>
-                {
-                    try
-                    {
-                        var dt = new DateTime((int)a[0], (int)a[1], (int)a[2],
-                            a.Length > 3 ? (int)a[3] : 0,
-                            a.Length > 4 ? (int)a[4] : 0,
-                            a.Length > 5 ? (int)Math.Floor(a[5]) : 0,
-                            DateTimeKind.Local);
-                        double ms = a.Length > 5 ? a[5] - Math.Floor(a[5]) : 0;
-                        return new DateTimeOffset(dt).ToUnixTimeSeconds() + ms;
-                    }
-                    catch { return double.NaN; }
-                } },
+                Eval = a => BuildUnixSeconds(a) },
+        new() { Name = "DATETIME_MS", Category = "时间", Syntax = "DATETIME_MS(年, 月, 日[, 时, 分, 秒])",
+                Description = "同 DATETIME，但结果是毫秒时间戳",
+                Example = "DATETIME_MS(2026, 6, 3, 9, 4, 34)", MinArgs = 3, MaxArgs = 6,
+                Eval = a => BuildUnixSeconds(a) * 1000.0 },
+        new() { Name = "DATETIME_US", Category = "时间", Syntax = "DATETIME_US(年, 月, 日[, 时, 分, 秒])",
+                Description = "同 DATETIME，但结果是微秒时间戳",
+                Example = "DATETIME_US(2026, 6, 3, 9, 4, 34)", MinArgs = 3, MaxArgs = 6,
+                Eval = a => BuildUnixSeconds(a) * 1e6 },
         new() { Name = "UNIXTIME", Category = "时间", Syntax = "UNIXTIME(年, 月, 日[, 时, 分, 秒])",
-                Description = "同 DATETIME，把日期时间换成 Unix 时间戳（秒）",
+                Description = "同 DATETIME（秒级时间戳，取整）",
                 Example = "UNIXTIME(2026, 6, 3, 9, 4, 34)", MinArgs = 3, MaxArgs = 6,
-                Eval = a =>
-                {
-                    try
-                    {
-                        var dt = new DateTime((int)a[0], (int)a[1], (int)a[2],
-                            a.Length > 3 ? (int)a[3] : 0,
-                            a.Length > 4 ? (int)a[4] : 0,
-                            a.Length > 5 ? (int)Math.Floor(a[5]) : 0,
-                            DateTimeKind.Local);
-                        return new DateTimeOffset(dt).ToUnixTimeSeconds();
-                    }
-                    catch { return double.NaN; }
-                } },
+                Eval = a => Math.Floor(BuildUnixSeconds(a)) },
+        new() { Name = "UNIXTIME_MS", Category = "时间", Syntax = "UNIXTIME_MS(年, 月, 日[, 时, 分, 秒])",
+                Description = "毫秒级时间戳（取整）",
+                Example = "UNIXTIME_MS(2026, 6, 3, 9, 4, 34)", MinArgs = 3, MaxArgs = 6,
+                Eval = a => Math.Floor(BuildUnixSeconds(a) * 1000.0) },
+        new() { Name = "UNIXTIME_US", Category = "时间", Syntax = "UNIXTIME_US(年, 月, 日[, 时, 分, 秒])",
+                Description = "微秒级时间戳（取整）",
+                Example = "UNIXTIME_US(2026, 6, 3, 9, 4, 34)", MinArgs = 3, MaxArgs = 6,
+                Eval = a => Math.Floor(BuildUnixSeconds(a) * 1e6) },
         new() { Name = "YEAR", Category = "时间", Syntax = "YEAR(时间戳)", Description = "取 Unix 时间戳对应的年（本地时区）",
                 Example = "YEAR(${Time})", MinArgs = 1, MaxArgs = 1,
                 Eval = a => ToLocal(a[0]).Year },
@@ -227,7 +243,50 @@ public static class FormulaFunctions
         ["AVG"] = "AVERAGE",
     };
 
-    private static readonly Dictionary<string, FunctionInfo> ByName = BuildIndex();
+    private static Dictionary<string, FunctionInfo> ByName = null!;
+
+    /// <summary>时间拆解函数的毫秒/微秒版本（按秒版本的同一套逻辑生成）</summary>
+    private static readonly (string Name, string Desc, Func<double, double> Get)[] TimeParts =
+    [
+        ("YEAR", "取年（YYYY）", v => ToLocal(v).Year),
+        ("MONTH", "取月（1~12）", v => ToLocal(v).Month),
+        ("DAY", "取日（1~31）", v => ToLocal(v).Day),
+        ("HOUR", "取时（0~23）", v => ToLocal(v).Hour),
+        ("MINUTE", "取分（0~59）", v => ToLocal(v).Minute),
+        ("SECOND", "取秒（0~59，含小数）", v => ToLocal(v).Second + (v - Math.Floor(v))),
+    ];
+
+    static FormulaFunctions()
+    {
+        foreach (var (name, desc, get) in TimeParts)
+        {
+            _all.Add(new FunctionInfo
+            {
+                Name = name + "_MS",
+                Category = "时间",
+                Syntax = $"{name}_MS(毫秒时间戳)",
+                Description = desc + "，输入按毫秒时间戳解释",
+                Example = $"{name}_MS(${{TimeMs}})",
+                MinArgs = 1,
+                MaxArgs = 1,
+                Eval = a => get(a[0] / 1000.0),
+            });
+
+            _all.Add(new FunctionInfo
+            {
+                Name = name + "_US",
+                Category = "时间",
+                Syntax = $"{name}_US(微秒时间戳)",
+                Description = desc + "，输入按微秒时间戳解释",
+                Example = $"{name}_US(${{TimeUs}})",
+                MinArgs = 1,
+                MaxArgs = 1,
+                Eval = a => get(a[0] / 1e6),
+            });
+        }
+
+        ByName = BuildIndex();
+    }
 
     private static Dictionary<string, FunctionInfo> BuildIndex()
     {

@@ -61,6 +61,8 @@ public static partial class FormulaParser
 
         // 将 ${列名} 替换为数字常量 "1" 用于语法检查
         var testFormula = ColumnRefRegex.Replace(formula, "1");
+        // FIRST/LAST 取的是整列值，这里同样视为常量
+        testFormula = FirstLastOnConstRegex.Replace(testFormula, "1");
 
         try
         {
@@ -149,8 +151,22 @@ public static partial class FormulaParser
     {
         bool hasNan = false;
 
+        // 先处理 FIRST/LAST：它们取"整列第一个/最后一个有值的单元格"，与当前行无关，
+        // 必须在逐行 RC 替换之前整体换成数值，否则会退化成当前行的值
+        var withAnchors = FirstLastRegex.Replace(rcFormula, match =>
+        {
+            bool takeFirst = match.Groups[1].Value.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
+            double value = ResolveColumnAnchor(match.Groups[2].Value, takeFirst, currentCol, parameters, columnOrder);
+            if (double.IsNaN(value))
+            {
+                hasNan = true;
+                return "0";
+            }
+            return value.ToString("G", CultureInfo.InvariantCulture);
+        });
+
         // 替换所有 $[...] RC引用为实际数值
-        var resolved = RcRefRegex.Replace(rcFormula, match =>
+        var resolved = RcRefRegex.Replace(withAnchors, match =>
         {
             double val = ResolveRcReference(match.Value, currentRow, currentCol, parameters, columnOrder, interpCtx);
             if (double.IsNaN(val))
@@ -169,6 +185,45 @@ public static partial class FormulaParser
         var tokens = Tokenize(resolved);
         int pos = 0;
         return ParseExpression(tokens, ref pos);
+    }
+
+    /// <summary>
+    /// 取某列第一个（或最后一个）非空值，供 FIRST/LAST 使用
+    /// </summary>
+    private static double ResolveColumnAnchor(string rcRef, bool takeFirst, int currentCol,
+        Dictionary<string, double[]> parameters, List<string> columnOrder)
+    {
+        string inner = rcRef[2..^1];           // 去掉 $[ 和 ]
+        int cIdx = inner.IndexOf('C');
+        if (cIdx < 0) return double.NaN;
+
+        string cPart = inner[(cIdx + 1)..];
+        int colOffset = 0;
+        if (cPart.StartsWith("[") && cPart.EndsWith("]"))
+            int.TryParse(cPart[1..^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out colOffset);
+
+        int targetCol = currentCol + colOffset;
+        if (targetCol < 0 || targetCol >= columnOrder.Count) return double.NaN;
+
+        if (!parameters.TryGetValue(columnOrder[targetCol], out var values) || values.Length == 0)
+            return double.NaN;
+
+        if (takeFirst)
+        {
+            foreach (double v in values)
+            {
+                if (!double.IsNaN(v)) return v;
+            }
+        }
+        else
+        {
+            for (int i = values.Length - 1; i >= 0; i--)
+            {
+                if (!double.IsNaN(values[i])) return values[i];
+            }
+        }
+
+        return double.NaN;
     }
 
     /// <summary>
@@ -535,4 +590,15 @@ public static partial class FormulaParser
 
     [GeneratedRegex(@"\$\[R(?:\[(-?\d+)\])?C(?:\[(-?\d+)\])?\]")]
     private static partial Regex RcRegex();
+
+    /// <summary>FIRST($[RC..]) / LAST($[RC..])：取整列首/末个有效值</summary>
+    [GeneratedRegex(@"(?i)\b(FIRST|LAST)\s*\(\s*(\$\[R(?:\[-?\d+\])?C(?:\[-?\d+\])?\])\s*\)")]
+    private static partial Regex FirstLastRegexGen();
+
+    /// <summary>校验阶段：FIRST(常量)/LAST(常量) → 常量</summary>
+    [GeneratedRegex(@"(?i)\b(FIRST|LAST)\s*\(\s*(-?[0-9.]+)\s*\)")]
+    private static partial Regex FirstLastOnConstRegexGen();
+
+    private static readonly Regex FirstLastRegex = FirstLastRegexGen();
+    private static readonly Regex FirstLastOnConstRegex = FirstLastOnConstRegexGen();
 }

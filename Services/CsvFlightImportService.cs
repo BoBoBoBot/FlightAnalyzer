@@ -237,7 +237,9 @@ public class CsvFlightImportService : IFlightImportService
 
             var sample = colValues.Take(Math.Min(100, colValues.Count)).ToArray();
             if (sample.Any(double.IsNaN)) continue;
-            if (!sample.All(v => v >= 1e9 && v <= 1e11)) continue;
+
+            double? scale = DetectUnixTimeScale(sample[0]);
+            if (!scale.HasValue) continue;
 
             bool monotonicUnix = true;
             for (int i = 1; i < sample.Length; i++)
@@ -251,6 +253,7 @@ public class CsvFlightImportService : IFlightImportService
             if (!monotonicUnix) continue;
 
             flight.AbsoluteTimeColumns.Add(colName);
+            flight.AbsoluteTimeScales[colName] = scale.Value;
             flight.TimeColumns.Add(colName);
         }
 
@@ -462,6 +465,18 @@ public class CsvFlightImportService : IFlightImportService
             }
         }
 
+        return null;
+    }
+
+    /// <summary>
+    /// 判断数值是否落在 Unix 时间戳区间，返回"值 × 系数 = 秒"的系数：
+    /// 秒(~1e9)、毫秒(~1e12)、微秒(~1e15)。判定区间取 1992~2128 年，避免把普通大数误判。
+    /// </summary>
+    public static double? DetectUnixTimeScale(double value)
+    {
+        if (value >= 7e8 && value <= 5e9) return 1.0;
+        if (value >= 7e11 && value <= 5e12) return 1e-3;
+        if (value >= 7e14 && value <= 5e15) return 1e-6;
         return null;
     }
 
