@@ -76,10 +76,26 @@ public partial class AddComputedColumnDialog : Window
     private void InsertColumnRef(string colName)
     {
         string refStr = $"${{{colName}}}";
+        InsertAtCaret(refStr);
+    }
+
+    /// <summary>在公式栏光标处插入文本</summary>
+    private void InsertAtCaret(string text)
+    {
         int caret = FormulaBox.CaretIndex;
-        FormulaBox.Text = FormulaBox.Text.Insert(caret, refStr);
-        FormulaBox.CaretIndex = caret + refStr.Length;
+        FormulaBox.Text = FormulaBox.Text.Insert(caret, text);
+        FormulaBox.CaretIndex = caret + text.Length;
         FormulaBox.Focus();
+    }
+
+    /// <summary>"!"按钮：弹出可用公式与函数列表，选中后插入函数名</summary>
+    private void ShowFormulaHelp_Click(object sender, RoutedEventArgs e)
+    {
+        var help = new FormulaHelpWindow { Owner = this };
+        if (help.ShowDialog() == true && !string.IsNullOrEmpty(help.InsertText))
+        {
+            InsertAtCaret(help.InsertText);
+        }
     }
 
     private void ValidateInputs()

@@ -297,6 +297,9 @@ public static partial class FormulaParser
 
     #region 表达式解析器（递归下降）
 
+    /// <summary>
+    /// 词法分析：数字（含科学计数法 1e-5）、运算符、比较符、逗号、函数名
+    /// </summary>
     private static List<string> Tokenize(string expression)
     {
         var tokens = new List<string>();
@@ -311,27 +314,26 @@ public static partial class FormulaParser
                 continue;
             }
 
-            if (c is '+' or '-' or '*' or '/' or '(' or ')')
+            // 双字符运算符
+            if (i + 1 < expression.Length)
             {
-                // 处理负号（一元运算符）：前面是运算符或左括号或开头
-                if (c == '-' && (tokens.Count == 0 || tokens[^1] is "+" or "-" or "*" or "/" or "("))
+                string two = expression.Substring(i, 2);
+                if (two is ">=" or "<=" or "<>")
                 {
-                    int start = i;
-                    i++;
-                    while (i < expression.Length && (char.IsDigit(expression[i]) || expression[i] == '.'))
-                        i++;
-                    if (i > start + 1)
-                    {
-                        tokens.Add(expression[start..i]);
-                    }
-                    else
-                    {
-                        tokens.Add("0");
-                        tokens.Add("-");
-                    }
+                    tokens.Add(two);
+                    i += 2;
                     continue;
                 }
+                if (two == "!=")
+                {
+                    tokens.Add("<>");
+                    i += 2;
+                    continue;
+                }
+            }
 
+            if (c is '+' or '-' or '*' or '/' or '^' or '(' or ')' or ',' or '>' or '<' or '=')
+            {
                 tokens.Add(c.ToString());
                 i++;
                 continue;
@@ -342,6 +344,35 @@ public static partial class FormulaParser
                 int start = i;
                 while (i < expression.Length && (char.IsDigit(expression[i]) || expression[i] == '.'))
                     i++;
+
+                // 科学计数法：1e-5 / 1E5
+                if (i < expression.Length && (expression[i] == 'e' || expression[i] == 'E'))
+                {
+                    int save = i;
+                    i++;
+                    if (i < expression.Length && (expression[i] == '+' || expression[i] == '-'))
+                        i++;
+                    if (i < expression.Length && char.IsDigit(expression[i]))
+                    {
+                        while (i < expression.Length && char.IsDigit(expression[i]))
+                            i++;
+                    }
+                    else
+                    {
+                        i = save;
+                    }
+                }
+
+                tokens.Add(expression[start..i]);
+                continue;
+            }
+
+            // 函数名 / 标识符
+            if (char.IsLetter(c) || c == '_')
+            {
+                int start = i;
+                while (i < expression.Length && (char.IsLetterOrDigit(expression[i]) || expression[i] == '_'))
+                    i++;
                 tokens.Add(expression[start..i]);
                 continue;
             }
@@ -351,34 +382,84 @@ public static partial class FormulaParser
         return tokens;
     }
 
-    // Expression = Term (('+' | '-') Term)*
-    private static double ParseExpression(List<string> tokens, ref int pos)
+    // Expression = Comparison
+    private static double ParseExpression(List<string> tokens, ref int pos) => ParseComparison(tokens, ref pos);
+
+    // Comparison = Additive (('>'|'<'|'>='|'<='|'='|'<>') Additive)*
+    private static double ParseComparison(List<string> tokens, ref int pos)
     {
-        double result = ParseTerm(tokens, ref pos);
+        double left = ParseAdditive(tokens, ref pos);
+
+        while (pos < tokens.Count && tokens[pos] is ">" or "<" or ">=" or "<=" or "=" or "<>")
+        {
+            string op = tokens[pos++];
+            double right = ParseAdditive(tokens, ref pos);
+            left = op switch
+            {
+                ">" => left > right ? 1 : 0,
+                "<" => left < right ? 1 : 0,
+                ">=" => left >= right ? 1 : 0,
+                "<=" => left <= right ? 1 : 0,
+                "=" => left == right ? 1 : 0,
+                _ => left != right ? 1 : 0,
+            };
+        }
+        return left;
+    }
+
+    // Additive = Multiplicative (('+' | '-') Multiplicative)*
+    private static double ParseAdditive(List<string> tokens, ref int pos)
+    {
+        double result = ParseMultiplicative(tokens, ref pos);
         while (pos < tokens.Count && (tokens[pos] == "+" || tokens[pos] == "-"))
         {
             string op = tokens[pos++];
-            double right = ParseTerm(tokens, ref pos);
+            double right = ParseMultiplicative(tokens, ref pos);
             result = op == "+" ? result + right : result - right;
         }
         return result;
     }
 
-    // Term = Factor (('*' | '/') Factor)*
-    private static double ParseTerm(List<string> tokens, ref int pos)
+    // Multiplicative = Power (('*' | '/') Power)*
+    private static double ParseMultiplicative(List<string> tokens, ref int pos)
     {
-        double result = ParseFactor(tokens, ref pos);
+        double result = ParsePower(tokens, ref pos);
         while (pos < tokens.Count && (tokens[pos] == "*" || tokens[pos] == "/"))
         {
             string op = tokens[pos++];
-            double right = ParseFactor(tokens, ref pos);
+            double right = ParsePower(tokens, ref pos);
             result = op == "*" ? result * right : result / right;
         }
         return result;
     }
 
-    // Factor = Number | '(' Expression ')'
-    private static double ParseFactor(List<string> tokens, ref int pos)
+    // Power = Unary ('^' Power)?   右结合
+    private static double ParsePower(List<string> tokens, ref int pos)
+    {
+        double left = ParseUnary(tokens, ref pos);
+        if (pos < tokens.Count && tokens[pos] == "^")
+        {
+            pos++;
+            double right = ParsePower(tokens, ref pos);
+            return Math.Pow(left, right);
+        }
+        return left;
+    }
+
+    // Unary = ('-' | '+') Unary | Primary
+    private static double ParseUnary(List<string> tokens, ref int pos)
+    {
+        if (pos < tokens.Count && (tokens[pos] == "-" || tokens[pos] == "+"))
+        {
+            string op = tokens[pos++];
+            double value = ParseUnary(tokens, ref pos);
+            return op == "-" ? -value : value;
+        }
+        return ParsePrimary(tokens, ref pos);
+    }
+
+    // Primary = Number | '(' Expression ')' | FuncName '(' Args? ')'
+    private static double ParsePrimary(List<string> tokens, ref int pos)
     {
         if (pos >= tokens.Count)
             throw new InvalidOperationException("表达式不完整");
@@ -395,10 +476,53 @@ public static partial class FormulaParser
             return result;
         }
 
-        if (double.TryParse(token, NumberStyles.Any, CultureInfo.InvariantCulture, out double num))
+        if (double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
         {
             pos++;
             return num;
+        }
+
+        // 函数调用
+        if (char.IsLetter(token[0]) || token[0] == '_')
+        {
+            string name = token;
+            pos++;
+
+            if (pos >= tokens.Count || tokens[pos] != "(")
+                throw new InvalidOperationException($"未知函数或缺少括号: \"{name}\"");
+
+            pos++;
+            var args = new List<double>();
+
+            if (pos < tokens.Count && tokens[pos] == ")")
+            {
+                pos++;
+            }
+            else
+            {
+                while (true)
+                {
+                    args.Add(ParseExpression(tokens, ref pos));
+                    if (pos < tokens.Count && tokens[pos] == ",")
+                    {
+                        pos++;
+                        continue;
+                    }
+                    break;
+                }
+
+                if (pos >= tokens.Count || tokens[pos] != ")")
+                    throw new InvalidOperationException($"函数 {name} 缺少右括号");
+                pos++;
+            }
+
+            if (!FormulaFunctions.TryGet(name, out var info))
+                throw new InvalidOperationException($"未知函数: {name}");
+
+            if (args.Count < info.MinArgs || args.Count > info.MaxArgs)
+                throw new InvalidOperationException($"函数 {name} 参数个数不对，应为 {info.Syntax}");
+
+            return info.Eval(args.ToArray());
         }
 
         throw new InvalidOperationException($"无法解析: \"{token}\"");

@@ -28,11 +28,23 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <TextBox Grid.Row="0" x:Name="FormulaBox" Height="30" Padding="6,4"
-                     VerticalContentAlignment="Center" FontSize="13"
-                     TextChanged="FormulaBox_TextChanged"/>
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0" x:Name="FormulaBox" Height="30" Padding="6,4"
+                         VerticalContentAlignment="Center" FontSize="13"
+                         TextChanged="FormulaBox_TextChanged"/>
+                <Button Grid.Column="1" Content="!" Width="30" Height="30" Margin="6,0,0,0"
+                        MinHeight="0" Padding="0" VerticalAlignment="Center"
+                        FontSize="14" FontWeight="Bold"
+                        ToolTip="查看可用的公式与函数列表"
+                        Click="ShowFormulaHelp_Click"/>
+            </Grid>
             <TextBlock Grid.Row="1" FontSize="11" Foreground="Gray" Margin="2,3,0,0"
-                       Text="格式: ${列名}，支持 + - * / ()  例: ${电流}-${电流表}+10"/>
+                       TextWrapping="Wrap"
+                       Text="格式: ${列名}，支持 + - * / ^ () 与函数（点 ! 查看）　例: ROUND(${电流}, 2)"/>
         </Grid>
 
         <!-- 插入列名 -->
