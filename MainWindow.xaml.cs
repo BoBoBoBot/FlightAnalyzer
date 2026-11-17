@@ -234,7 +234,7 @@ public partial class MainWindow : Window
                 if (point.IsReal)
                 {
                     // 原始数据：使用G格式保留原始精度，去除末尾多余的零，不加括号
-                    string yStr = FormatYText(panel, point.Y, false);
+                    string yStr = FormatYText(panel, curve, point.Y, false);
                     scatter.LegendText = $"{curve.FileName} - {curve.Name}: {yStr}";
                     curve.LegendText = $"{curve.FileName} - {curve.Name}: {yStr}";
                 }
@@ -245,7 +245,7 @@ public partial class MainWindow : Window
                     if (interpolatedY.HasValue)
                     {
                         // 插值数据：固定显示3位小数（时间轴则按时间格式），加括号
-                        string yStr = FormatYText(panel, interpolatedY.Value, true);
+                        string yStr = FormatYText(panel, curve, interpolatedY.Value, true);
                         scatter.LegendText = $"{curve.FileName} - {curve.Name}: [{yStr}]";
                         curve.LegendText = $"{curve.FileName} - {curve.Name}: [{yStr}]";
                     }
@@ -310,7 +310,7 @@ public partial class MainWindow : Window
                         var point = scatter.Data.GetNearestX(coord, otherPanel.Plot.LastRender);
                         if (point.IsReal)
                         {
-                            string yStr = FormatYText(otherPanel, point.Y, false);
+                            string yStr = FormatYText(otherPanel, curve, point.Y, false);
                             scatter.LegendText = $"{curve.FileName} - {curve.Name}: {yStr}";
                             curve.LegendText = scatter.LegendText;
                         }
@@ -319,7 +319,7 @@ public partial class MainWindow : Window
                             double? interpolatedY = InterpolateAtX(scatter, mouseX);
                             if (interpolatedY.HasValue)
                             {
-                                string yStr = FormatYText(otherPanel, interpolatedY.Value, true);
+                                string yStr = FormatYText(otherPanel, curve, interpolatedY.Value, true);
                                 scatter.LegendText = $"{curve.FileName} - {curve.Name}: [{yStr}]";
                                 curve.LegendText = scatter.LegendText;
                             }
@@ -1093,11 +1093,13 @@ public partial class MainWindow : Window
     /// 在散点数据中对指定X值进行线性插值
     /// </summary>
     /// <summary>
-    /// Y 值显示文本：纵轴为时间轴时按时间格式输出，否则原始值/插值分别用 G / F3
+    /// Y 值显示文本：该曲线本身是时间列（或纵轴已是时间轴）时按时间格式输出，
+    /// 否则原始值/插值分别用 G / F3
     /// </summary>
-    private static string FormatYText(ChartPanel panel, double value, bool interpolated)
+    private static string FormatYText(ChartPanel panel, CurveItem curve, double value, bool interpolated)
     {
-        if (panel.IsYAxisTime)
+        bool isTimeCurve = curve.Column.Data.IsTimeColumn(curve.Column.Name);
+        if (isTimeCurve || panel.IsYAxisTime)
             return TimeAxisFormatter.FormatHover(value, panel.CurrentYSpan);
 
         return interpolated ? value.ToString("F3") : value.ToString("G");
