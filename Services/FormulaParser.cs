@@ -129,7 +129,9 @@ public static partial class FormulaParser
         {
             try
             {
-                results[row] = EvaluateAtRow(rcFormula, row, colIndex, parameters, columnOrder, interpCtx);
+                double value = EvaluateAtRow(rcFormula, row, colIndex, parameters, columnOrder, interpCtx);
+                // 除零等运算可能产生 ±∞，无法参与坐标轴计算，按缺失值处理
+                results[row] = double.IsFinite(value) ? value : double.NaN;
             }
             catch
             {

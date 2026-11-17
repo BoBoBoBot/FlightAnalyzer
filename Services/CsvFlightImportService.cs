@@ -113,9 +113,10 @@ public class CsvFlightImportService : IFlightImportService
             if (string.IsNullOrWhiteSpace(line)) continue;
 
             var values = line.Split(delimiter);
-            for (int i = 0; i < headers.Count && i < values.Length; i++)
+            for (int i = 0; i < headers.Count; i++)
             {
-                string trimmed = values[i].Trim();
+                // 行尾缺字段时按空单元格处理（解析为NaN），保证各列长度与行数对齐
+                string trimmed = i < values.Length ? values[i].Trim() : string.Empty;
                 string colName = headers[i];
 
                 // 与 columnData 对齐：每个单元格占一个位置，绝对时间行随后填 Ticks
@@ -187,9 +188,12 @@ public class CsvFlightImportService : IFlightImportService
         bool looksLikeTime = columnData[firstCol].Count > 2
             && columnData[firstCol].Take(100).All(v => !double.IsNaN(v));
 
-        if (looksLikeTime)
+        if (looksLikeTime && (columnTimeHits.ContainsKey(firstCol)
+                              || LooksLikeTimeColumnName(firstCol)
+                              || columnData[firstCol].Any(v => !double.IsNaN(v) && v > 1e9)))
         {
-            // 首列被认定为时间轴，即使填的是纯数值秒数也算时间列
+            // 首列被认定为时间轴时也算时间列；纯序号类首列（无时间线索）不标记，
+            // 避免"序号"被当作时间显示成 00:01.0
             flight.TimeColumns.Add(firstCol);
         }
 
@@ -226,6 +230,16 @@ public class CsvFlightImportService : IFlightImportService
             {
                 if (!double.IsNaN(list[i]))
                     list[i] -= baseValue;
+            }
+        }
+
+        // ±∞ 无法参与坐标轴计算，统一按缺失值处理
+        foreach (var list in columnData.Values)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (double.IsInfinity(list[i]))
+                    list[i] = double.NaN;
             }
         }
 
@@ -385,6 +399,13 @@ public class CsvFlightImportService : IFlightImportService
         }
 
         return null;
+    }
+
+    /// <summary>列名是否带时间语义（首列被当作时间轴时的辅助判定）</summary>
+    private static bool LooksLikeTimeColumnName(string name)
+    {
+        string n = name.Trim().ToLowerInvariant();
+        return n is "t" or "time" || n.Contains("time") || n.Contains("时间") || n.Contains("时刻");
     }
 
     private static char DetectDelimiter(string headerLine)
