@@ -234,7 +234,7 @@ public partial class MainWindow : Window
                 if (point.IsReal)
                 {
                     // 原始数据：使用G格式保留原始精度，去除末尾多余的零，不加括号
-                    string yStr = point.Y.ToString("G");
+                    string yStr = FormatYText(panel, point.Y, false);
                     scatter.LegendText = $"{curve.FileName} - {curve.Name}: {yStr}";
                     curve.LegendText = $"{curve.FileName} - {curve.Name}: {yStr}";
                 }
@@ -244,8 +244,8 @@ public partial class MainWindow : Window
                     double? interpolatedY = InterpolateAtX(scatter, mouseX);
                     if (interpolatedY.HasValue)
                     {
-                        // 插值数据：固定显示3位小数，加括号
-                        string yStr = interpolatedY.Value.ToString("F3");
+                        // 插值数据：固定显示3位小数（时间轴则按时间格式），加括号
+                        string yStr = FormatYText(panel, interpolatedY.Value, true);
                         scatter.LegendText = $"{curve.FileName} - {curve.Name}: [{yStr}]";
                         curve.LegendText = $"{curve.FileName} - {curve.Name}: [{yStr}]";
                     }
@@ -259,15 +259,14 @@ public partial class MainWindow : Window
                 // 根据X轴模式格式化标签（只设置一次）
                 if (i == 0)
                 {
-                    if (panel.XAxisMode == XAxisMode.ColumnBased && !string.IsNullOrEmpty(panel.XAxisColumnName))
+                    if (panel.IsXAxisTime)
                     {
-                        int minutes = (int)(coord.X / 60);
-                        double seconds = coord.X - minutes * 60;
-                        panel.VerticalLine.LabelText = $"{minutes:D2}:{seconds:F1}";
+                        // X 轴是时间列 → 秒数转时间文本（精度随缩放跨度自适应）
+                        panel.VerticalLine.LabelText = TimeAxisFormatter.FormatHover(coord.X, panel.CurrentXSpan);
                     }
                     else
                     {
-                        // 索引模式：直接显示数值，避免中文编码问题
+                        // 索引模式/普通数值列：直接显示数值，避免中文编码问题
                         panel.VerticalLine.LabelText = coord.X.ToString("F1");
                     }
                 }
@@ -275,17 +274,13 @@ public partial class MainWindow : Window
             }
 
             // 同步更新被用作X轴的曲线的标签
-            if (panel.XAxisMode == XAxisMode.ColumnBased && !string.IsNullOrEmpty(panel.XAxisColumnName))
+            if (panel.IsXAxisTime)
             {
                 var xAxisCurve = panel.Curves.FirstOrDefault(c => c.Column.Name == panel.XAxisColumnName);
                 if (xAxisCurve != null)
                 {
-                    if (panel.XAxisMode == XAxisMode.ColumnBased)
-                    {
-                        int minutes = (int)(mouseX / 60);
-                        double seconds = mouseX - minutes * 60;
-                        xAxisCurve.LegendText = $"{xAxisCurve.FileName} - {xAxisCurve.Name}: {minutes:D2}:{seconds:F1}";
-                    }
+                    string xStr = TimeAxisFormatter.FormatHover(mouseX, panel.CurrentXSpan);
+                    xAxisCurve.LegendText = $"{xAxisCurve.FileName} - {xAxisCurve.Name}: {xStr}";
                 }
             }
 
@@ -315,7 +310,7 @@ public partial class MainWindow : Window
                         var point = scatter.Data.GetNearestX(coord, otherPanel.Plot.LastRender);
                         if (point.IsReal)
                         {
-                            string yStr = point.Y.ToString("G");
+                            string yStr = FormatYText(otherPanel, point.Y, false);
                             scatter.LegendText = $"{curve.FileName} - {curve.Name}: {yStr}";
                             curve.LegendText = scatter.LegendText;
                         }
@@ -324,7 +319,7 @@ public partial class MainWindow : Window
                             double? interpolatedY = InterpolateAtX(scatter, mouseX);
                             if (interpolatedY.HasValue)
                             {
-                                string yStr = interpolatedY.Value.ToString("F3");
+                                string yStr = FormatYText(otherPanel, interpolatedY.Value, true);
                                 scatter.LegendText = $"{curve.FileName} - {curve.Name}: [{yStr}]";
                                 curve.LegendText = scatter.LegendText;
                             }
@@ -1097,6 +1092,17 @@ public partial class MainWindow : Window
     /// <summary>
     /// 在散点数据中对指定X值进行线性插值
     /// </summary>
+    /// <summary>
+    /// Y 值显示文本：纵轴为时间轴时按时间格式输出，否则原始值/插值分别用 G / F3
+    /// </summary>
+    private static string FormatYText(ChartPanel panel, double value, bool interpolated)
+    {
+        if (panel.IsYAxisTime)
+            return TimeAxisFormatter.FormatHover(value, panel.CurrentYSpan);
+
+        return interpolated ? value.ToString("F3") : value.ToString("G");
+    }
+
     private static double? InterpolateAtX(ScottPlot.Plottables.Scatter scatter, double targetX)
     {
         var points = scatter.Data.GetScatterPoints();

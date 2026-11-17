@@ -54,4 +54,11 @@ public class FlightData
 
     /// <summary>数据点数量</summary>
     public int PointCount => Time.Length;
+
+    /// <summary>
+    /// 判断某列是否为时间列（决定图表该用时间刻度还是数字刻度）。
+    /// 暂时以"文件首列即时间轴"判定。
+    /// </summary>
+    public bool IsTimeColumn(string columnName)
+        => ColumnOrder.Count > 0 && ColumnOrder[0] == columnName;
 }

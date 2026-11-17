@@ -142,6 +142,26 @@ public partial class ChartPanel : ObservableObject
     ];
     private double _sampleIntervalSec;
 
+    /// <summary>当前 X 轴列是否为时间列（供十字线标签等外部代码选择格式）</summary>
+    public bool IsXAxisTime => XAxisMode == XAxisMode.ColumnBased
+        && !string.IsNullOrEmpty(XAxisColumnName)
+        && Curves.Any(c => c.Column.Data.IsTimeColumn(XAxisColumnName));
+
+    /// <summary>Y 轴是否按时间显示（每次 Refresh 重新计算）</summary>
+    public bool IsYAxisTime { get; private set; }
+
+    /// <summary>当前 X 轴可视跨度（秒），供悬停标签决定小数位</summary>
+    public double CurrentXSpan { get; private set; }
+
+    /// <summary>当前 Y 轴数据跨度（秒），纵轴为时间轴时供悬停标签决定小数位</summary>
+    public double CurrentYSpan { get; private set; }
+
+    /// <summary>该曲线是否被用作 X 轴（被用作 X 轴时不参与绘制）</summary>
+    private bool IsXAxisCurve(CurveItem curve)
+        => XAxisMode == XAxisMode.ColumnBased
+           && !string.IsNullOrEmpty(XAxisColumnName)
+           && curve.Column.Name == XAxisColumnName;
+
 
     public ChartPanel()
     {
@@ -248,70 +268,79 @@ public partial class ChartPanel : ObservableObject
     }
 
     /// <summary>
-    /// 生成时间刻度位置（用于X轴格式化）
+    /// 取所有曲线在指定X轴列上的有效数据范围（用于生成时间刻度）
     /// </summary>
-    private double[] GenerateTimeTickPositions()
+    private (double Min, double Max)? GetXAxisDataRange()
     {
-        if (Curves.Count == 0) return [];
+        if (Curves.Count == 0 || string.IsNullOrEmpty(XAxisColumnName)) return null;
 
-        // 找到所有曲线的X轴范围
         double minX = double.MaxValue;
         double maxX = double.MinValue;
 
         foreach (var curve in Curves)
         {
-            if (!curve.Column.Data.Parameters.TryGetValue(XAxisColumnName ?? "", out var xValues))
+            if (!curve.Column.Data.Parameters.TryGetValue(XAxisColumnName, out var xValues))
                 continue;
 
             foreach (var v in xValues)
             {
-                if (!double.IsNaN(v))
-                {
-                    minX = Math.Min(minX, v);
-                    maxX = Math.Max(maxX, v);
-                }
+                if (double.IsNaN(v) || double.IsInfinity(v)) continue;
+                minX = Math.Min(minX, v);
+                maxX = Math.Max(maxX, v);
             }
         }
 
-        if (minX > maxX) return [];
-
-        // 生成刻度位置（大约8-12个刻度）
-        double range = maxX - minX;
-        double step = range / 10;
-        // 调整step为合适的值
-        if (step > 60) step = Math.Ceiling(step / 60) * 60; // 整分钟
-        else if (step > 10) step = Math.Ceiling(step / 10) * 10; // 整10秒
-        else if (step > 1) step = Math.Ceiling(step); // 整秒
-        else step = Math.Ceiling(step * 10) / 10; // 0.1秒
-
-        var positions = new List<double>();
-        double pos = Math.Ceiling(minX / step) * step;
-        while (pos <= maxX)
-        {
-            positions.Add(pos);
-            pos += step;
-        }
-
-        return positions.ToArray();
+        return minX > maxX ? null : (minX, maxX);
     }
 
     /// <summary>
-    /// 生成时间刻度标签（MM:SS.s 格式）
+    /// Y 轴格式：第一条添加的曲线是时间列时，纵坐标改用时间刻度；
+    /// 否则回退为默认数字刻度。
     /// </summary>
-    private string[] GenerateTimeTickLabels()
+    private void ApplyLeftAxisFormat()
     {
-        var positions = GenerateTimeTickPositions();
-        var labels = new string[positions.Length];
+        IsYAxisTime = false;
+        CurrentYSpan = 0;
+        if (Plot == null) return;
 
-        for (int i = 0; i < positions.Length; i++)
+        var plotted = Curves.Where(c => !IsXAxisCurve(c)).ToList();
+        if (plotted.Count == 0)
         {
-            double seconds = positions[i];
-            int minutes = (int)(seconds / 60);
-            double remainingSeconds = seconds - minutes * 60;
-            labels[i] = $"{minutes:D2}:{remainingSeconds:F1}";
+            Plot.Axes.Left.TickGenerator = new ScottPlot.TickGenerators.NumericAutomatic();
+            return;
         }
 
-        return labels;
+        // 以"第一条添加的数据"决定纵坐标含义
+        var first = plotted[0];
+        if (!first.Column.Data.IsTimeColumn(first.Column.Name))
+        {
+            Plot.Axes.Left.TickGenerator = new ScottPlot.TickGenerators.NumericAutomatic();
+            return;
+        }
+
+        double minY = double.MaxValue;
+        double maxY = double.MinValue;
+        foreach (var curve in plotted)
+        {
+            if (!curve.Column.Data.Parameters.TryGetValue(curve.Column.Name, out var values)) continue;
+            foreach (double v in values)
+            {
+                if (double.IsNaN(v) || double.IsInfinity(v)) continue;
+                minY = Math.Min(minY, v);
+                maxY = Math.Max(maxY, v);
+            }
+        }
+
+        if (minY > maxY)
+        {
+            Plot.Axes.Left.TickGenerator = new ScottPlot.TickGenerators.NumericAutomatic();
+            return;
+        }
+
+        var (positions, labels) = TimeAxisFormatter.BuildTicks(minY, maxY);
+        Plot.Axes.Left.TickGenerator = new ScottPlot.TickGenerators.NumericManual(positions, labels);
+        IsYAxisTime = true;
+        CurrentYSpan = maxY - minY;
     }
 
     /// <summary>
@@ -330,9 +359,7 @@ public partial class ChartPanel : ObservableObject
         foreach (var curve in Curves)
         {
             // 如果当前曲线的列被用作X轴，则跳过不参与边界计算
-            if (XAxisMode == XAxisMode.ColumnBased
-                && !string.IsNullOrEmpty(XAxisColumnName)
-                && curve.Column.Name == XAxisColumnName)
+            if (IsXAxisCurve(curve))
             {
                 continue;
             }
@@ -443,9 +470,7 @@ public partial class ChartPanel : ObservableObject
         foreach (var curve in Curves)
         {
             // 如果当前曲线的列被用作X轴，则跳过不显示
-            if (XAxisMode == XAxisMode.ColumnBased
-                && !string.IsNullOrEmpty(XAxisColumnName)
-                && curve.Column.Name == XAxisColumnName)
+            if (IsXAxisCurve(curve))
             {
                 continue;
             }
@@ -586,17 +611,33 @@ public partial class ChartPanel : ObservableObject
         if (anyCurveUsesColumn)
         {
             Plot.Axes.Bottom.Label.Text = XAxisColumnName;
-            // 设置自定义刻度格式化器，显示 MM:SS.s 格式
-            var tickPositions = GenerateTimeTickPositions();
-            var tickLabels = GenerateTimeTickLabels();
-            Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(tickPositions, tickLabels);
+
+            // 时间列 → 时间刻度；普通数值列 → 默认数字刻度
+            var xRange = GetXAxisDataRange();
+            CurrentXSpan = xRange.HasValue ? xRange.Value.Max - xRange.Value.Min : 0;
+
+            if (IsXAxisTime && xRange.HasValue)
+            {
+                var (tickPositions, tickLabels) = TimeAxisFormatter.BuildTicks(xRange.Value.Min, xRange.Value.Max);
+                Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(tickPositions, tickLabels);
+            }
+            else
+            {
+                Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericAutomatic();
+            }
         }
         else
         {
             Plot.Axes.Bottom.Label.Text = "Index";
+            CurrentXSpan = Curves.Count > 0 && _sampleIntervalSec > 0
+                ? (Curves.Max(c => c.Column.Data.Parameters.TryGetValue(c.Column.Name, out var v) ? v.Length : 0) - 1) * _sampleIntervalSec
+                : 0;
             // 使用自动数字刻度生成器
             Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericAutomatic();
         }
+
+        // Y 轴：第一条曲线是时间列时，纵坐标也按时间显示
+        ApplyLeftAxisFormat();
         Plot.Font.Automatic();//图标如果有中文必须刷新一次
 
 

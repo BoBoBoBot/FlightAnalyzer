@@ -1,0 +1,99 @@
+using System.Globalization;
+
+namespace FlightAnalyzer.Services;
+
+/// <summary>
+/// 时间轴格式化与刻度生成（秒 ↔ 时间文本）。
+/// 统一 X 轴、Y 轴、鼠标悬停标签的显示规则，避免多处硬编码 MM:SS。
+/// 显示规则：有小时用 H:MM:SS，否则 MM:SS；刻度步长小于 1 秒时带小数位。
+/// </summary>
+public static class TimeAxisFormatter
+{
+    /// <summary>候选刻度步长（秒），从毫秒级到 1 天</summary>
+    private static readonly double[] NiceSteps =
+    [
+        0.001, 0.002, 0.005,
+        0.01, 0.02, 0.05,
+        0.1, 0.2, 0.5,
+        1, 2, 5, 10, 15, 30,
+        60, 120, 300, 600, 900, 1800,
+        3600, 7200, 14400, 21600, 43200, 86400,
+    ];
+
+    /// <summary>按可视跨度挑选整齐的刻度步长，目标约 targetTicks 个刻度</summary>
+    public static double PickStep(double span, int targetTicks = 8)
+    {
+        if (double.IsNaN(span) || double.IsInfinity(span) || span <= 0)
+            return 1;
+
+        double raw = span / Math.Max(1, targetTicks);
+        foreach (double step in NiceSteps)
+        {
+            if (step >= raw)
+                return step;
+        }
+        return NiceSteps[^1];
+    }
+
+    /// <summary>生成时间刻度：位置数组 + 对应标签</summary>
+    public static (double[] Positions, string[] Labels) BuildTicks(double min, double max, int targetTicks = 8)
+    {
+        if (double.IsNaN(min) || double.IsNaN(max) || double.IsInfinity(min) || double.IsInfinity(max) || max <= min)
+            return (Array.Empty<double>(), Array.Empty<string>());
+
+        double step = PickStep(max - min, targetTicks);
+        var positions = new List<double>();
+
+        // 从第一个不小于 min 的整数步长位置开始，保留 1e-9 容差抵消浮点误差
+        double pos = Math.Ceiling(min / step - 1e-9) * step;
+        for (int guard = 0; pos <= max + 1e-9 && guard < 500; guard++, pos += step)
+            positions.Add(pos);
+
+        var labels = new string[positions.Count];
+        for (int i = 0; i < positions.Count; i++)
+            labels[i] = Format(positions[i], step);
+
+        return (positions.ToArray(), labels);
+    }
+
+    /// <summary>把秒数格式化为时间文本，精度由刻度步长决定</summary>
+    public static string Format(double seconds, double step)
+    {
+        if (double.IsNaN(seconds) || double.IsInfinity(seconds))
+            return "--";
+
+        int decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
+
+        long scale = 1;
+        for (int i = 0; i < decimals; i++)
+            scale *= 10;
+
+        bool negative = seconds < 0;
+        double abs = Math.Abs(seconds);
+
+        // 先用整数单位做四舍五入，避免 59.999 被格式化成 "00:60.0"
+        long units = (long)Math.Round(abs * scale, MidpointRounding.AwayFromZero);
+        long totalSeconds = units / scale;
+        long fraction = units % scale;
+
+        long hours = totalSeconds / 3600;
+        long minutes = totalSeconds % 3600 / 60;
+        long secs = totalSeconds % 60;
+
+        string text = hours > 0
+            ? $"{hours}:{minutes:D2}:{secs:D2}"
+            : $"{minutes:D2}:{secs:D2}";
+
+        if (decimals > 0)
+            text += "." + fraction.ToString(new string('0', decimals), CultureInfo.InvariantCulture);
+
+        return negative ? "-" + text : text;
+    }
+
+    /// <summary>鼠标悬停标签：按当前可视跨度决定小数位</summary>
+    public static string FormatHover(double seconds, double span)
+    {
+        double step = span <= 2 ? 0.001 : span <= 30 ? 0.01 : span <= 600 ? 0.1 : 1;
+        return Format(seconds, step);
+    }
+}
