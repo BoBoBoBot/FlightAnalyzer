@@ -66,6 +66,10 @@ public static class FormulaFunctions
     private static double FloorTo(double x, double significance)
         => significance == 0 ? 0 : Math.Floor(x / significance) * significance;
 
+    /// <summary>Unix 秒 → 本地时间</summary>
+    private static DateTime ToLocal(double unixSeconds)
+        => DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime.AddSeconds(unixSeconds).ToLocalTime();
+
     private static double Bool(bool b) => b ? 1 : 0;
     private static bool Truthy(double v) => v != 0;
 
@@ -147,6 +151,63 @@ public static class FormulaFunctions
                 Example = "DEGREES(${弧度})", MinArgs = 1, MaxArgs = 1, Eval = a => a[0] * 180.0 / Math.PI },
         new() { Name = "RADIANS", Category = "三角", Syntax = "RADIANS(x)", Description = "角度转弧度",
                 Example = "SIN(RADIANS(30))", MinArgs = 1, MaxArgs = 1, Eval = a => a[0] * Math.PI / 180.0 },
+
+        // ===== 时间 =====
+        new() { Name = "DATETIME", Category = "时间", Syntax = "DATETIME(年, 月, 日[, 时, 分, 秒])",
+                Description = "把日期时间换算成 Unix 时间戳（秒，1970 起算，本地时区）。结果落在 1e9~1e11 区间的列会被当成绝对时间列，坐标轴与图例直接按日期显示",
+                Example = "DATETIME(2026, 6, 3, 9, 4, 34)", MinArgs = 3, MaxArgs = 6,
+                Eval = a =>
+                {
+                    try
+                    {
+                        var dt = new DateTime((int)a[0], (int)a[1], (int)a[2],
+                            a.Length > 3 ? (int)a[3] : 0,
+                            a.Length > 4 ? (int)a[4] : 0,
+                            a.Length > 5 ? (int)Math.Floor(a[5]) : 0,
+                            DateTimeKind.Local);
+                        double ms = a.Length > 5 ? a[5] - Math.Floor(a[5]) : 0;
+                        return new DateTimeOffset(dt).ToUnixTimeSeconds() + ms;
+                    }
+                    catch { return double.NaN; }
+                } },
+        new() { Name = "UNIXTIME", Category = "时间", Syntax = "UNIXTIME(年, 月, 日[, 时, 分, 秒])",
+                Description = "同 DATETIME，把日期时间换成 Unix 时间戳（秒）",
+                Example = "UNIXTIME(2026, 6, 3, 9, 4, 34)", MinArgs = 3, MaxArgs = 6,
+                Eval = a =>
+                {
+                    try
+                    {
+                        var dt = new DateTime((int)a[0], (int)a[1], (int)a[2],
+                            a.Length > 3 ? (int)a[3] : 0,
+                            a.Length > 4 ? (int)a[4] : 0,
+                            a.Length > 5 ? (int)Math.Floor(a[5]) : 0,
+                            DateTimeKind.Local);
+                        return new DateTimeOffset(dt).ToUnixTimeSeconds();
+                    }
+                    catch { return double.NaN; }
+                } },
+        new() { Name = "YEAR", Category = "时间", Syntax = "YEAR(时间戳)", Description = "取 Unix 时间戳对应的年（本地时区）",
+                Example = "YEAR(${Time})", MinArgs = 1, MaxArgs = 1,
+                Eval = a => ToLocal(a[0]).Year },
+        new() { Name = "MONTH", Category = "时间", Syntax = "MONTH(时间戳)", Description = "取月（1~12）",
+                Example = "MONTH(${Time})", MinArgs = 1, MaxArgs = 1,
+                Eval = a => ToLocal(a[0]).Month },
+        new() { Name = "DAY", Category = "时间", Syntax = "DAY(时间戳)", Description = "取日（1~31）",
+                Example = "DAY(${Time})", MinArgs = 1, MaxArgs = 1,
+                Eval = a => ToLocal(a[0]).Day },
+        new() { Name = "HOUR", Category = "时间", Syntax = "HOUR(时间戳)", Description = "取时（0~23）",
+                Example = "HOUR(${Time})", MinArgs = 1, MaxArgs = 1,
+                Eval = a => ToLocal(a[0]).Hour },
+        new() { Name = "MINUTE", Category = "时间", Syntax = "MINUTE(时间戳)", Description = "取分（0~59）",
+                Example = "MINUTE(${Time})", MinArgs = 1, MaxArgs = 1,
+                Eval = a => ToLocal(a[0]).Minute },
+        new() { Name = "SECOND", Category = "时间", Syntax = "SECOND(时间戳)", Description = "取秒（0~59，含小数）",
+                Example = "SECOND(${Time})", MinArgs = 1, MaxArgs = 1,
+                Eval = a =>
+                {
+                    var dt = ToLocal(a[0]);
+                    return dt.Second + (a[0] - Math.Floor(a[0]));
+                } },
 
         // ===== 逻辑 =====
         new() { Name = "IF", Category = "逻辑", Syntax = "IF(条件, 真值, 假值)", Description = "条件为真（非 0）取第二个参数，否则取第三个",

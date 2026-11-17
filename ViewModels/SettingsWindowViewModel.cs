@@ -13,7 +13,6 @@ public partial class SettingsWindowViewModel : ObservableObject
     private readonly string _originalTheme;
     private readonly bool _originalSyncZoom;
     private readonly int _originalPanelCount;
-    private readonly float _originalFrameIntervalMs;
     private readonly bool _originalSnapToDataRow;
     private readonly bool _originalShowDataPoints;
     private readonly float _originalDataPointSize;
@@ -22,7 +21,6 @@ public partial class SettingsWindowViewModel : ObservableObject
     [ObservableProperty] private string _themeMode = "System";
     [ObservableProperty] private bool _syncZoom;
     [ObservableProperty] private int _panelCount = 2;
-    [ObservableProperty] private float _frameIntervalMs = 20;
     [ObservableProperty] private bool _snapToDataRow;
     [ObservableProperty] private bool _showDataPoints = true;
     [ObservableProperty] private float _dataPointSize = 3.2f;
@@ -40,7 +38,6 @@ public partial class SettingsWindowViewModel : ObservableObject
         _themeMode = mainVm.ThemeMode;
         _syncZoom = mainVm.SyncZoom;
         _panelCount = mainVm.PanelCount;
-        _frameIntervalMs = mainVm.Settings.FrameIntervalMs;
         _snapToDataRow = mainVm.Settings.SnapToDataRow;
         _showDataPoints = mainVm.Settings.ShowDataPoints;
         _dataPointSize = mainVm.Settings.DataPointSize;
@@ -50,7 +47,6 @@ public partial class SettingsWindowViewModel : ObservableObject
         _originalTheme = _themeMode;
         _originalSyncZoom = _syncZoom;
         _originalPanelCount = _panelCount;
-        _originalFrameIntervalMs = _frameIntervalMs;
         _originalSnapToDataRow = _snapToDataRow;
         _originalShowDataPoints = _showDataPoints;
         _originalDataPointSize = _dataPointSize;
@@ -76,11 +72,6 @@ public partial class SettingsWindowViewModel : ObservableObject
     {
         _mainVm.PanelCount = value;
         _mainVm.Settings.PanelCount = value;
-    }
-
-    partial void OnFrameIntervalMsChanged(float value)
-    {
-        _mainVm.Settings.FrameIntervalMs = value;
     }
 
     partial void OnSnapToDataRowChanged(bool value)
@@ -123,7 +114,6 @@ public partial class SettingsWindowViewModel : ObservableObject
         _mainVm.Settings.SyncZoom = _originalSyncZoom;
         _mainVm.PanelCount = _originalPanelCount;
         _mainVm.Settings.PanelCount = _originalPanelCount;
-        _mainVm.Settings.FrameIntervalMs = _originalFrameIntervalMs;
         _mainVm.Settings.SnapToDataRow = _originalSnapToDataRow;
         _mainVm.Settings.ShowDataPoints = _originalShowDataPoints;
         _mainVm.Settings.DataPointSize = _originalDataPointSize;

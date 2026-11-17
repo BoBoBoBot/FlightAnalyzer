@@ -63,7 +63,8 @@ public static class TimeAxisFormatter
     }
 
     /// <summary>生成时间刻度：位置数组 + 对应标签</summary>
-    public static (double[] Positions, string[] Labels) BuildTicks(double min, double max, int targetTicks = 8)
+    /// <param name="unixTime">位置值为 Unix 秒时按日期时间显示</param>
+    public static (double[] Positions, string[] Labels) BuildTicks(double min, double max, int targetTicks = 8, bool unixTime = false)
     {
         if (double.IsNaN(min) || double.IsNaN(max) || double.IsInfinity(min) || double.IsInfinity(max) || max <= min)
             return (Array.Empty<double>(), Array.Empty<string>());
@@ -78,7 +79,9 @@ public static class TimeAxisFormatter
 
         var labels = new string[positions.Count];
         for (int i = 0; i < positions.Count; i++)
-            labels[i] = Format(positions[i], step);
+            labels[i] = unixTime
+                ? FormatDateTime(positions[i], step, max - min)
+                : Format(positions[i], step);
 
         return (positions.ToArray(), labels);
     }
@@ -119,6 +122,34 @@ public static class TimeAxisFormatter
             text += "." + fraction.ToString(new string('0', decimals), CultureInfo.InvariantCulture);
 
         return negative ? "-" + text : text;
+    }
+
+    /// <summary>Unix 秒 → 日期时间文本；跨天显示月-日，否则只显示时分秒</summary>
+    public static string FormatDateTime(double unixSeconds, double step, double span)
+    {
+        if (double.IsNaN(unixSeconds) || double.IsInfinity(unixSeconds))
+            return "--";
+
+        var dt = DateTimeOffset.FromUnixTimeSeconds(0).UtcDateTime
+            .AddSeconds(unixSeconds)
+            .ToLocalTime();
+
+        bool showDate = span >= 86400 || step >= 3600;
+        string datePart = showDate ? dt.ToString("MM-dd ", CultureInfo.InvariantCulture) : "";
+
+        if (step >= 1)
+            return datePart + dt.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+
+        int decimals = step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
+        string frac = dt.ToString("fff", CultureInfo.InvariantCulture)[..decimals];
+        return datePart + dt.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "." + frac;
+    }
+
+    /// <summary>鼠标悬停的日期时间文本（按跨度决定精度）</summary>
+    public static string FormatHoverDateTime(double unixSeconds, double span)
+    {
+        double step = span <= 2 ? 0.001 : span <= 30 ? 0.01 : span <= 600 ? 0.1 : 1;
+        return FormatDateTime(unixSeconds, step, span);
     }
 
     /// <summary>鼠标悬停标签：按当前可视跨度决定小数位</summary>

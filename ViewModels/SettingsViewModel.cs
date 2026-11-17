@@ -18,10 +18,6 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private int _panelCount = 2;
 
-    /// <summary>每帧数据间隔时间（毫秒）</summary>
-    [ObservableProperty]
-    private float _frameIntervalMs = 20;
-
     /// <summary>鼠标捕捉横坐标：必须对应一行原始数据（至少有一个非插值点）</summary>
     [ObservableProperty]
     private bool _snapToDataRow;
@@ -40,15 +36,6 @@ public partial class SettingsViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     private bool _timeFirstRowDiff = true;
-
-    /// <summary>帧间隔变化后触发</summary>
-    public event Action? FrameIntervalChanged;
-
-    partial void OnFrameIntervalMsChanged(float value)
-    {
-        Save();
-        FrameIntervalChanged?.Invoke();
-    }
 
     /// <summary>从磁盘加载设置，文件不存在则返回默认值</summary>
     public static SettingsViewModel Load()

@@ -52,6 +52,12 @@ public class FlightData
     public HashSet<string> TimeColumns { get; set; } = new();
 
     /// <summary>
+    /// 值为 Unix 秒（绝对时间）的时间列。这类列不做"减首行"归一化，
+    /// 坐标轴与图例直接按 yyyy-MM-dd HH:mm:ss 显示。
+    /// </summary>
+    public HashSet<string> AbsoluteTimeColumns { get; set; } = new();
+
+    /// <summary>
     /// 各时间列的绝对时间起始值（列名 → 首行 DateTime）。
     /// 仅当该列原本是 yyyy-MM-dd HH:mm:ss 这类绝对时间时才有记录，
     /// 数值统一按"相对首行的秒数"存储，这里保留原始起点以便还原。

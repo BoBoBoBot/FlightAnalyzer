@@ -17,7 +17,7 @@
 
         <!-- 列名 -->
         <TextBlock Grid.Row="0" Text="列名:" Margin="0,0,0,4" FontSize="13"/>
-        <TextBox Grid.Row="1" x:Name="ColumnNameBox" Height="30" Padding="6,4"
+        <TextBox Grid.Row="1" x:Name="ColumnNameBox" Height="32" Padding="8,6"
                  VerticalContentAlignment="Center" FontSize="13"
                  TextChanged="ColumnNameBox_TextChanged"/>
 
@@ -33,11 +33,11 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBox Grid.Column="0" x:Name="FormulaBox" Height="30" Padding="6,4"
+                <TextBox Grid.Column="0" x:Name="FormulaBox" Height="32" Padding="8,6"
                          VerticalContentAlignment="Center" FontSize="13"
                          TextChanged="FormulaBox_TextChanged"
                          SelectionChanged="FormulaBox_SelectionChanged"/>
-                <Button Grid.Column="1" Content="!" Width="30" Height="30" Margin="6,0,0,0"
+                <Button Grid.Column="1" Content="!" Width="32" Height="32" Margin="6,0,0,0"
                         MinHeight="0" Padding="0" VerticalAlignment="Center"
                         FontSize="14" FontWeight="Bold"
                         ToolTip="查看可用的公式与函数列表"
@@ -49,7 +49,7 @@
         </Grid>
 
         <!-- 插入列名 -->
-        <Grid Grid.Row="4" Margin="0,8,0,0" Height="30">
+        <Grid Grid.Row="4" Margin="0,8,0,0" MinHeight="34">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
@@ -57,6 +57,7 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="插入列:" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <ComboBox Grid.Column="1" x:Name="ColumnPicker" VerticalContentAlignment="Center" FontSize="13"
+                      Height="32" MinHeight="32" Padding="8,0" VerticalAlignment="Center"
                       SelectionChanged="ColumnPicker_SelectionChanged">
                 <!-- 点击项直接插入：popup 内的点击不会路由到 ComboBox，必须挂在项容器上 -->
                 <ComboBox.ItemContainerStyle>
@@ -66,7 +67,7 @@
                     </Style>
                 </ComboBox.ItemContainerStyle>
             </ComboBox>
-            <Button Grid.Column="2" Content="插入" Width="55" Height="28" Margin="8,0,0,0" FontSize="13"
+            <Button Grid.Column="2" Content="插入" Width="60" Height="32" Margin="8,0,0,0" FontSize="13"
                     Click="InsertColumnName_Click"/>
         </Grid>
 

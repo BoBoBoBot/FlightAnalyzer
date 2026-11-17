@@ -229,9 +229,36 @@ public class CsvFlightImportService : IFlightImportService
             flight.TimeColumns.Add(colName);
         }
 
+        // Unix 秒绝对时间列（如 1728000000）：值域 1e9~1e11 且单调不减，
+        // 标为绝对时间列 —— 轴与图例直接显示日期时间，且不做"减首行"归一化
+        foreach (var colName in headers)
+        {
+            if (!columnData.TryGetValue(colName, out var colValues) || colValues.Count < 3) continue;
+
+            var sample = colValues.Take(Math.Min(100, colValues.Count)).ToArray();
+            if (sample.Any(double.IsNaN)) continue;
+            if (!sample.All(v => v >= 1e9 && v <= 1e11)) continue;
+
+            bool monotonicUnix = true;
+            for (int i = 1; i < sample.Length; i++)
+            {
+                if (sample[i] < sample[i - 1])
+                {
+                    monotonicUnix = false;
+                    break;
+                }
+            }
+            if (!monotonicUnix) continue;
+
+            flight.AbsoluteTimeColumns.Add(colName);
+            flight.TimeColumns.Add(colName);
+        }
+
         // 时间列处理：默认减去该列首行转为相对秒数（设置项"时间格式首行差值"可关闭）
         foreach (var colName in flight.TimeColumns)
         {
+            // 绝对时间列保留原始 Unix 秒，否则日期信息会被"减首行"抹掉
+            if (flight.AbsoluteTimeColumns.Contains(colName)) continue;
             if (!columnData.TryGetValue(colName, out var list) || list.Count == 0) continue;
 
             var ticksList = columnAbsoluteTicks[colName];

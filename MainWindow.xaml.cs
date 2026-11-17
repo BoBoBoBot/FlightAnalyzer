@@ -259,7 +259,12 @@ public partial class MainWindow : Window
                 // 根据X轴模式格式化标签（只设置一次）
                 if (i == 0)
                 {
-                    if (panel.IsXAxisTime)
+                    if (panel.IsXAxisUnixTime)
+                    {
+                        // X 轴是 Unix 绝对时间 → 显示日期时间
+                        panel.VerticalLine.LabelText = TimeAxisFormatter.FormatHoverDateTime(coord.X, panel.CurrentXSpan);
+                    }
+                    else if (panel.IsXAxisTime)
                     {
                         // X 轴是时间列 → 秒数转时间文本（精度随缩放跨度自适应）
                         panel.VerticalLine.LabelText = TimeAxisFormatter.FormatHover(coord.X, panel.CurrentXSpan);
@@ -279,7 +284,9 @@ public partial class MainWindow : Window
                 var xAxisCurve = panel.Curves.FirstOrDefault(c => c.Column.Name == panel.XAxisColumnName);
                 if (xAxisCurve != null)
                 {
-                    string xStr = TimeAxisFormatter.FormatHover(mouseX, panel.CurrentXSpan);
+                    string xStr = panel.IsXAxisUnixTime
+                        ? TimeAxisFormatter.FormatHoverDateTime(mouseX, panel.CurrentXSpan)
+                        : TimeAxisFormatter.FormatHover(mouseX, panel.CurrentXSpan);
                     xAxisCurve.LegendText = $"{xAxisCurve.FileName} - {xAxisCurve.Name}: {xStr}";
                 }
             }
@@ -530,14 +537,6 @@ public partial class MainWindow : Window
         if (e.NewValue is not FileNode fileNode) return;
 
         _vm.SelectedFileNode = fileNode;
-
-        int pointCount = fileNode.Data.PointCount;
-        double intervalMs = _vm.Settings.FrameIntervalMs;
-        double totalSeconds = pointCount * intervalMs / 1000.0;
-        var ts = TimeSpan.FromSeconds(totalSeconds);
-        string timeStr = ts.TotalHours >= 1
-            ? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
-            : $"{ts.Minutes:D2}:{ts.Seconds:D2}";
 
         _vm.StatusText = $"当前:[{fileNode.FileName}]";
     }
@@ -1174,6 +1173,10 @@ public partial class MainWindow : Window
     /// </summary>
     private static string FormatYText(ChartPanel panel, CurveItem curve, double value, bool interpolated)
     {
+        bool isUnixCurve = curve.Column.Data.AbsoluteTimeColumns.Contains(curve.Column.Name);
+        if (isUnixCurve || panel.IsYAxisUnixTime)
+            return TimeAxisFormatter.FormatHoverDateTime(value, panel.CurrentYSpan);
+
         bool isTimeCurve = curve.Column.Data.IsTimeColumn(curve.Column.Name);
         if (isTimeCurve || panel.IsYAxisTime)
             return TimeAxisFormatter.FormatHover(value, panel.CurrentYSpan);
@@ -1228,7 +1231,7 @@ public partial class MainWindow : Window
     /// </summary>
     private static double? FindNearestDataRowX(ChartPanel panel, List<CurveItem> curves, double targetX)
     {
-        double sampleInterval = panel.Parent?.Settings.FrameIntervalMs / 1000.0 ?? 0.02;
+        const double sampleInterval = 1;
 
         // 收集所有曲线的X值（唯一值）
         var allXValues = new HashSet<double>();

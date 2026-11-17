@@ -307,13 +307,6 @@
                 <TextBlock FontSize="12" VerticalAlignment="Center" Foreground="Gray" Text="{Binding StatusText, Mode=OneWay}"/>
 
 
-                <TextBlock FontSize="12"
-                           Grid.Column="1"
-                           VerticalAlignment="Center" 
-                           Foreground="Gray">
-                    <Run Text="飞行时间:"/>
-                    <Run Text="{Binding FlightTimeDisplay, Mode=OneWay}"/>
-                </TextBlock>
 
 
                 <!--<DockPanel Grid.Column="2">

@@ -121,27 +121,9 @@
                 </StackPanel>
             </Expander>
 
-            <!-- 飞行时间 -->
-            <Expander Header="飞行时间" Margin="2" IsExpanded="False">
+            <!-- 时间 -->
+            <Expander Header="时间" Margin="2" IsExpanded="False">
                 <StackPanel Grid.Row="2" >
-                    <DockPanel Margin="0,3,0,3">
-                        <TextBlock Text="每帧数据间隔时间" 
-                                   HorizontalAlignment="Left"
-                                   VerticalAlignment="Center" 
-                                   FontSize="13" 
-                                   Margin="0,0,8,0"/>
-                        <TextBlock HorizontalAlignment="Right" 
-                                   VerticalAlignment ="Center"
-                                   DockPanel.Dock="Right"
-                                   Text=" ms"/>
-                        <TextBox HorizontalAlignment="Right"
-                                 VerticalAlignment ="Center"
-                                 DockPanel.Dock="Right"
-                                 Width="100" FontSize="13"
-                                 Text="{Binding FrameIntervalMs, UpdateSourceTrigger=LostFocus}"/>
-
-                    </DockPanel>
-
                     <DockPanel Margin="0,3,0,3">
                         <TextBlock Text="时间格式首行差值"
                                    HorizontalAlignment="Left"
