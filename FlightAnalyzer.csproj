@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Company>四川垚磊科技有限公司</Company>
-    <AssemblyName>飞行数据分析</AssemblyName>
+    <AssemblyName>数据分析</AssemblyName>
 	  <Copyright>© 2026 您的公司名</Copyright>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>data.ico</ApplicationIcon>
