@@ -71,38 +71,86 @@ public partial class AddComputedColumnDialog : Window
         ValidateInputs();
     }
 
-    /// <summary>光标移动（不改文本）时也同步筛选，但不主动展开下拉框</summary>
+    /// <summary>
+    /// 光标/选区变化：只更新过滤内容，不主动展开下拉框
+    /// （鼠标框选公式文本时不该突然弹出列表）
+    /// </summary>
     private void FormulaBox_SelectionChanged(object sender, RoutedEventArgs e)
     {
-        // 光标移进/移出 ${... 时同步；只有前缀变化才会真正展开下拉框
-        SyncColumnPickerWithCaret(openDropDown: true);
+        SyncColumnPickerWithCaret(openDropDown: false, trackPrefix: false);
+    }
+
+    /// <summary>
+    /// 公式框按键：Tab 主动唤出下拉框；下拉已展开时回车=填入第一条、Esc=收起
+    /// </summary>
+    private void FormulaBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Tab)
+        {
+            if (TryGetPendingRef(out _, out string tabPrefix))
+            {
+                ApplyColumnFilter(tabPrefix);
+                _lastRefPrefix = tabPrefix;
+
+                if (_columnView.Cast<object>().Any())
+                {
+                    ColumnPicker.IsDropDownOpen = true;
+                    e.Handled = true;
+                }
+            }
+            return;
+        }
+
+        if (!ColumnPicker.IsDropDownOpen) return;
+
+        if (e.Key == Key.Escape)
+        {
+            ColumnPicker.IsDropDownOpen = false;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Enter && TryGetPendingRef(out _, out _))
+        {
+            // 回车优先填入第一条筛选结果，而不是直接提交对话框
+            if (_columnView.Cast<object>().FirstOrDefault() is string first)
+            {
+                InsertColumnRef(first);
+                ColumnPicker.IsDropDownOpen = false;
+                e.Handled = true;
+            }
+        }
     }
 
     /// <summary>
     /// 光标左侧若是未闭合的 "${prefix"，就用 prefix 过滤"插入列"列表并展开下拉框。
     /// 例如输入 "${电" 时只剩含"电"的列。
     /// </summary>
-    private void SyncColumnPickerWithCaret(bool openDropDown)
+    private void SyncColumnPickerWithCaret(bool openDropDown, bool trackPrefix = true)
     {
         if (_columnView == null || _initializing) return;
 
         if (TryGetPendingRef(out _, out string prefix))
         {
+            ApplyColumnFilter(prefix);
+            if (!trackPrefix) return;
+
             bool prefixChanged = !string.Equals(prefix, _lastRefPrefix, StringComparison.Ordinal);
             _lastRefPrefix = prefix;
-            ApplyColumnFilter(prefix);
 
             if (openDropDown && prefixChanged && _columnView.Cast<object>().Any())
                 ColumnPicker.IsDropDownOpen = true;
         }
         else
         {
+            ApplyColumnFilter(string.Empty);
+            if (!trackPrefix) return;
+
             if (_lastRefPrefix != null)
             {
                 ColumnPicker.IsDropDownOpen = false;
                 _lastRefPrefix = null;
             }
-            ApplyColumnFilter(string.Empty);
         }
     }
 

@@ -24,7 +24,9 @@ public class FlightData
             {
                 string name = header.Substring(2, sepIdx - 2);
                 string formula = header.Substring(sepIdx + 2, header.Length - sepIdx - 3);
-                if (!string.IsNullOrWhiteSpace(name) && formula.StartsWith("$["))
+
+                // 公式可能以函数开头（如 LOG10($[RC[-7]])），不能只认 "$[" 开头
+                if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(formula))
                     return (name, formula, true);
             }
         }
