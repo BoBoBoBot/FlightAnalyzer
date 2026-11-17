@@ -9,7 +9,7 @@ namespace FlightAnalyzer.Services;
 /// </summary>
 public static class TimeAxisFormatter
 {
-    /// <summary>候选刻度步长（秒），从毫秒级到 1 天</summary>
+    /// <summary>候选刻度步长（秒），从毫秒级到 1 年</summary>
     private static readonly double[] NiceSteps =
     [
         0.001, 0.002, 0.005,
@@ -18,6 +18,7 @@ public static class TimeAxisFormatter
         1, 2, 5, 10, 15, 30,
         60, 120, 300, 600, 900, 1800,
         3600, 7200, 14400, 21600, 43200, 86400,
+        172800, 604800, 2592000, 7776000, 31536000,
     ];
 
     /// <summary>按可视跨度挑选整齐的刻度步长，目标约 targetTicks 个刻度</summary>
@@ -29,20 +30,36 @@ public static class TimeAxisFormatter
         targetTicks = Math.Max(2, targetTicks);
         double raw = span / targetTicks;
 
+        double step;
         int idx = Array.FindIndex(NiceSteps, s => s >= raw);
-        if (idx < 0) return NiceSteps[^1];
-        if (idx == 0) return NiceSteps[0];
+        if (idx < 0)
+        {
+            // 超出候选表（跨度极大）：直接按跨度均分，避免退化成最小步长导致几百个刻度
+            step = raw;
+        }
+        else if (idx == 0)
+        {
+            step = NiceSteps[0];
+        }
+        else
+        {
+            // 在相邻两个候选步长中选"刻度数更接近目标"的那个，
+            // 避免 110 秒要 6 个刻度时直接跳到 30 秒步长、只剩 4 个刻度
+            double bigger = NiceSteps[idx];
+            double smaller = NiceSteps[idx - 1];
+            double countWithBigger = span / bigger;
+            double countWithSmaller = span / smaller;
 
-        // 在相邻两个候选步长中选"刻度数更接近目标"的那个，
-        // 避免 110 秒要 6 个刻度时直接跳到 30 秒步长、只剩 4 个刻度
-        double bigger = NiceSteps[idx];
-        double smaller = NiceSteps[idx - 1];
-        double countWithBigger = span / bigger;
-        double countWithSmaller = span / smaller;
+            step = Math.Abs(countWithSmaller - targetTicks) < Math.Abs(countWithBigger - targetTicks)
+                ? smaller
+                : bigger;
+        }
 
-        return Math.Abs(countWithSmaller - targetTicks) < Math.Abs(countWithBigger - targetTicks)
-            ? smaller
-            : bigger;
+        // 兜底：刻度数超过目标 1.5 倍就按跨度均分，保证不会画出几百个标签
+        if (span / step > targetTicks * 1.5)
+            step = span / targetTicks;
+
+        return step;
     }
 
     /// <summary>生成时间刻度：位置数组 + 对应标签</summary>
@@ -93,6 +110,10 @@ public static class TimeAxisFormatter
         string text = hours > 0
             ? $"{hours}:{minutes:D2}:{secs:D2}"
             : $"{minutes:D2}:{secs:D2}";
+
+        // 超过 2 天改用 "天 + 时:分"，避免出现 2160:00:00 这种难读的小时数
+        if (hours >= 48)
+            text = $"{hours / 24}d {hours % 24:D2}:{minutes:D2}";
 
         if (decimals > 0)
             text += "." + fraction.ToString(new string('0', decimals), CultureInfo.InvariantCulture);

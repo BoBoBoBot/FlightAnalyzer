@@ -192,14 +192,9 @@ public class CsvFlightImportService : IFlightImportService
         bool looksLikeTime = columnData[firstCol].Count > 2
             && columnData[firstCol].Take(100).All(v => !double.IsNaN(v));
 
-        if (looksLikeTime && (columnTimeHits.ContainsKey(firstCol)
-                              || LooksLikeTimeColumnName(firstCol)
-                              || columnData[firstCol].Any(v => !double.IsNaN(v) && v > 1e9)))
-        {
-            // 首列被认定为时间轴时也算时间列；纯序号类首列（无时间线索）不标记，
-            // 避免"序号"被当作时间显示成 00:01.0
-            flight.TimeColumns.Add(firstCol);
-        }
+        // 时间列只按"文本能按时间格式解析"判定（见上面的 timeHits 统计）。
+        // 纯数值列不再按列名猜单位：TimeUs/TimeMs 这类微秒/毫秒列若被当成秒，
+        // 坐标轴会出现 1327:59:26 这种荒谬值，刻度也会爆成几百个。
 
         // 时间列处理：默认减去该列首行转为相对秒数（设置项"时间格式首行差值"可关闭）
         foreach (var colName in flight.TimeColumns)
@@ -408,13 +403,6 @@ public class CsvFlightImportService : IFlightImportService
         }
 
         return null;
-    }
-
-    /// <summary>列名是否带时间语义（首列被当作时间轴时的辅助判定）</summary>
-    private static bool LooksLikeTimeColumnName(string name)
-    {
-        string n = name.Trim().ToLowerInvariant();
-        return n is "t" or "time" || n.Contains("time") || n.Contains("时间") || n.Contains("时刻");
     }
 
     private static char DetectDelimiter(string headerLine)
