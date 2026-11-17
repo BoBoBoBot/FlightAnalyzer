@@ -150,6 +150,14 @@ public partial class ChartPanel : ObservableObject
     /// <summary>Y 轴是否按时间显示（每次 Refresh 重新计算）</summary>
     public bool IsYAxisTime { get; private set; }
 
+    /// <summary>X 轴是否按 Unix 绝对时间（日期）显示</summary>
+    public bool IsXAxisUnixTime => XAxisMode == XAxisMode.ColumnBased
+        && !string.IsNullOrEmpty(XAxisColumnName)
+        && Curves.Any(c => c.Column.Data.AbsoluteTimeColumns.Contains(XAxisColumnName));
+
+    /// <summary>Y 轴是否按 Unix 绝对时间（日期）显示</summary>
+    public bool IsYAxisUnixTime { get; private set; }
+
     /// <summary>当前 X 轴可视跨度（秒），供悬停标签决定小数位</summary>
     public double CurrentXSpan { get; private set; }
 
@@ -318,6 +326,7 @@ public partial class ChartPanel : ObservableObject
     private void ApplyLeftAxisFormat()
     {
         IsYAxisTime = false;
+        IsYAxisUnixTime = false;
         CurrentYSpan = 0;
         if (Plot == null) return;
 
@@ -355,8 +364,10 @@ public partial class ChartPanel : ObservableObject
             return;
         }
 
-        Plot.Axes.Left.TickGenerator = new TimeTickGenerator();
+        bool isUnix = first.Column.Data.AbsoluteTimeColumns.Contains(first.Column.Name);
+        Plot.Axes.Left.TickGenerator = new TimeTickGenerator { UnixTime = isUnix };
         IsYAxisTime = true;
+        IsYAxisUnixTime = isUnix;
         CurrentYSpan = maxY - minY;
     }
 
@@ -481,8 +492,8 @@ public partial class ChartPanel : ObservableObject
             return;
         }
 
-        if (Parent != null)
-            _sampleIntervalSec = Parent.Settings.FrameIntervalMs / 1000;
+        // 索引模式下 X 轴就是点序号（0,1,2…），不再依赖"每帧间隔"设置
+        _sampleIntervalSec = 1;
 
         foreach (var curve in Curves)
         {
@@ -636,7 +647,7 @@ public partial class ChartPanel : ObservableObject
             if (IsXAxisTime && xRange.HasValue)
             {
                 // 时间刻度：随可视范围与面板宽度动态重算（与索引模式的自动刻度行为一致）
-                Plot.Axes.Bottom.TickGenerator = new TimeTickGenerator();
+                Plot.Axes.Bottom.TickGenerator = new TimeTickGenerator { UnixTime = IsXAxisUnixTime };
             }
             else
             {
@@ -762,25 +773,7 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>当前选中的文件节点</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FlightTimeDisplay))]
     private FileNode? _selectedFileNode;
-
-    /// <summary>实际飞行时间显示文本</summary>
-    public string FlightTimeDisplay => RecalculateFlightTime();
-
-    private string RecalculateFlightTime()
-    {
-        if (SelectedFileNode == null) return "--:--";
-
-        int pointCount = SelectedFileNode.Data.PointCount;
-        double intervalMs = Settings.FrameIntervalMs;
-        double totalSeconds = pointCount * intervalMs / 1000.0;
-        var ts = TimeSpan.FromSeconds(totalSeconds);
-
-        return ts.TotalHours >= 1
-            ? $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}"
-            : $"{ts.Minutes:D2}:{ts.Seconds:D2}";
-    }
 
     public MainViewModel()
     {
@@ -788,9 +781,6 @@ public partial class MainViewModel : ObservableObject
         ThemeMode = Settings.ThemeMode;
         SyncZoom = Settings.SyncZoom;
         PanelCount = Settings.PanelCount;
-
-        // 帧间隔变化时刷新飞行时间显示
-        Settings.FrameIntervalChanged += () => OnPropertyChanged(nameof(FlightTimeDisplay));
 
         SetupPanels(PanelCount);
     }
@@ -1032,6 +1022,7 @@ public partial class MainViewModel : ObservableObject
         // 实时求值（带插值支持）
         double[] evaluated = FormulaParser.EvaluateColumn(rcFormula, computedColIndex, flight.Parameters, flight.ColumnOrder, interpCtx);
         flight.Parameters[columnName] = evaluated;
+        MarkIfUnixTimeColumn(flight, columnName);
 
         // 添加到前端树
         var colNode = new ColumnNode
@@ -1099,6 +1090,7 @@ public partial class MainViewModel : ObservableObject
         double[] evaluated = FormulaParser.EvaluateColumn(rcFormula, newComputedColIndex,
             flight.Parameters, flight.ColumnOrder, interpCtx);
         flight.Parameters[newColumnName] = evaluated;
+        MarkIfUnixTimeColumn(flight, newColumnName);
 
         // 更新CSV文件中的公式（新格式：表头=${列名}[RC公式]，数据=计算值）
         UpdateComputedColumnInCsv(flight.FilePath, oldName, newColumnName, rcFormula, evaluated);
@@ -1168,10 +1160,18 @@ public partial class MainViewModel : ObservableObject
         var encoding = Services.CsvFlightImportService.DetectEncodingStatic(filePath);
 
         string[] lines;
+        bool trailingNewLine;
+        string newLine;
         using (var sr = new System.IO.StreamReader(filePath, encoding))
         {
             var content = sr.ReadToEnd();
+            trailingNewLine = content.EndsWith("\n", StringComparison.Ordinal);
+            newLine = content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
             lines = content.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
+            // 结尾换行会多出一个空串，去掉以免写回时多一空行
+            if (trailingNewLine && lines.Length > 0 && lines[^1].Length == 0)
+                lines = lines[..^1];
         }
 
         if (lines.Length == 0) return;
@@ -1208,14 +1208,7 @@ public partial class MainViewModel : ObservableObject
             lines[i] = string.Join(delim, newFields);
         }
 
-        using (var sw = new System.IO.StreamWriter(filePath, false, encoding))
-        {
-            for (int i = 0; i < lines.Length; i++)
-            {
-                if (i > 0) sw.Write("\n");
-                sw.Write(lines[i]);
-            }
-        }
+        WriteCsvLines(filePath, encoding, lines, trailingNewLine, newLine);
     }
 
     /// <summary>
@@ -1229,10 +1222,18 @@ public partial class MainViewModel : ObservableObject
         var encoding = Services.CsvFlightImportService.DetectEncodingStatic(filePath);
 
         string[] lines;
+        bool trailingNewLine;
+        string newLine;
         using (var sr = new System.IO.StreamReader(filePath, encoding))
         {
             var content = sr.ReadToEnd();
+            trailingNewLine = content.EndsWith("\n", StringComparison.Ordinal);
+            newLine = content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
             lines = content.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
+            // 结尾换行会多出一个空串，去掉以免写回时多一空行
+            if (trailingNewLine && lines.Length > 0 && lines[^1].Length == 0)
+                lines = lines[..^1];
         }
 
         if (lines.Length == 0) return;
@@ -1258,29 +1259,24 @@ public partial class MainViewModel : ObservableObject
         headers[colIdx] = FlightData.EncodeComputedHeader(newName, rcFormula);
         lines[0] = string.Join(delimiter.ToString(), headers);
 
-        // 更新数据行为计算值
+        // 更新数据行为计算值（按非空数据行计数，与导入时的行序一致）
+        int dataIndex = 0;
         for (int i = 1; i < lines.Length; i++)
         {
             if (string.IsNullOrWhiteSpace(lines[i])) continue;
+
             var fields = lines[i].Split(delimiter);
             if (colIdx < fields.Length)
             {
-                int valIdx = i - 1;
-                fields[colIdx] = valIdx < values.Length
-                    ? values[valIdx].ToString(CultureInfo.InvariantCulture)
+                fields[colIdx] = dataIndex < values.Length
+                    ? values[dataIndex].ToString(CultureInfo.InvariantCulture)
                     : "NaN";
             }
             lines[i] = string.Join(delimiter.ToString(), fields);
+            dataIndex++;
         }
 
-        using (var sw = new System.IO.StreamWriter(filePath, false, encoding))
-        {
-            for (int i = 0; i < lines.Length; i++)
-            {
-                if (i > 0) sw.Write("\n");
-                sw.Write(lines[i]);
-            }
-        }
+        WriteCsvLines(filePath, encoding, lines, trailingNewLine, newLine);
     }
 
     /// <summary>
@@ -1294,10 +1290,18 @@ public partial class MainViewModel : ObservableObject
         var encoding = Services.CsvFlightImportService.DetectEncodingStatic(filePath);
 
         string[] lines;
+        bool trailingNewLine;
+        string newLine;
         using (var sr = new System.IO.StreamReader(filePath, encoding))
         {
             var content = sr.ReadToEnd();
+            trailingNewLine = content.EndsWith("\n", StringComparison.Ordinal);
+            newLine = content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+
             lines = content.Split(["\r\n", "\n", "\r"], StringSplitOptions.None);
+            // 结尾换行会多出一个空串，去掉以免写回时多一空行
+            if (trailingNewLine && lines.Length > 0 && lines[^1].Length == 0)
+                lines = lines[..^1];
         }
 
         if (lines.Length == 0) return;
@@ -1305,31 +1309,67 @@ public partial class MainViewModel : ObservableObject
         char delimiter = DetectDelimiterStatic(lines[0]);
         string delim = delimiter.ToString();
 
+        int columnCount = lines[0].Split(delimiter).Length;
+
         // 表头追加: ${列名}[RC公式]
         string encodedHeader = FlightData.EncodeComputedHeader(columnName, rcFormula);
         lines[0] = lines[0] + delim + encodedHeader;
 
-        // 数据行追加计算值
+        // 数据行追加计算值：按"非空数据行"计数（导入时空行被跳过），
+        // 短行先补齐到表头列数再追加，否则值会落到错误的列上
+        int dataIndex = 0;
         for (int i = 1; i < lines.Length; i++)
         {
-            if (!string.IsNullOrWhiteSpace(lines[i]))
-            {
-                int valIdx = i - 1;
-                string valStr = valIdx < values.Length
-                    ? values[valIdx].ToString(CultureInfo.InvariantCulture)
-                    : "NaN";
-                lines[i] = lines[i] + delim + valStr;
-            }
+            if (string.IsNullOrWhiteSpace(lines[i])) continue;
+
+            var fields = new List<string>(lines[i].Split(delimiter));
+            while (fields.Count < columnCount) fields.Add(string.Empty);
+
+            fields.Add(dataIndex < values.Length
+                ? values[dataIndex].ToString(CultureInfo.InvariantCulture)
+                : "NaN");
+
+            lines[i] = string.Join(delim, fields);
+            dataIndex++;
         }
 
-        using (var sw = new System.IO.StreamWriter(filePath, false, encoding))
+        WriteCsvLines(filePath, encoding, lines, trailingNewLine, newLine);
+    }
+
+    /// <summary>按原文件的换行风格与结尾换行写回CSV</summary>
+    private static void WriteCsvLines(string filePath, System.Text.Encoding encoding, string[] lines,
+        bool trailingNewLine = true, string newLine = "\n")
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < lines.Length; i++)
         {
-            for (int i = 0; i < lines.Length; i++)
-            {
-                if (i > 0) sw.Write("\n");
-                sw.Write(lines[i]);
-            }
+            if (i > 0) sb.Append(newLine);
+            sb.Append(lines[i]);
         }
+        if (trailingNewLine) sb.Append(newLine);
+
+        System.IO.File.WriteAllText(filePath, sb.ToString(), encoding);
+    }
+
+    /// <summary>
+    /// 计算列若整体落在 Unix 秒区间（1e9~1e11）且单调不减，标记为绝对时间列，
+    /// 坐标轴与图例会按 yyyy-MM-dd HH:mm:ss 显示。
+    /// </summary>
+    private static void MarkIfUnixTimeColumn(FlightData flight, string columnName)
+    {
+        if (!flight.Parameters.TryGetValue(columnName, out var values) || values.Length < 3) return;
+
+        var sample = values.Take(Math.Min(100, values.Length)).ToArray();
+        if (sample.Any(double.IsNaN)) return;
+        if (!sample.All(v => v >= 1e9 && v <= 1e11)) return;
+
+        for (int i = 1; i < sample.Length; i++)
+        {
+            if (sample[i] < sample[i - 1]) return;
+        }
+
+        flight.AbsoluteTimeColumns.Add(columnName);
+        flight.TimeColumns.Add(columnName);
     }
 
     private static char DetectDelimiterStatic(string headerLine)
