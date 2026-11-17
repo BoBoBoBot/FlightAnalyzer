@@ -122,7 +122,7 @@ public partial class ChartPanel : ObservableObject
     public bool IsDark { get; set; }
 
     /// <summary>底部显示文本</summary>
-    public string DisplayText => Curves.Count > 0 ? $"{Title} ({Curves.Count}条)" : "拖拽列名到此处（中键拖拽=设为横坐标）";
+    public string DisplayText => Curves.Count > 0 ? $"{Title} ({Curves.Count}条)" : "拖拽列名到此处";
 
     private static readonly ScottPlot.Color[] Palette =
     [

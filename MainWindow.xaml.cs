@@ -18,8 +18,6 @@ public partial class MainWindow : Window
     private MainViewModel? _vm;
     private System.Windows.Point _dragStartPoint;
     private bool _isDragging;
-    /// <summary>当前拖拽使用的鼠标键：左键=添加曲线，中键=设为横坐标</summary>
-    private MouseButton _dragButton = MouseButton.Left;
     private static bool _fontInitialized = false;
 
     public MainWindow()
@@ -30,7 +28,6 @@ public partial class MainWindow : Window
         DataTreeView.PreviewMouseLeftButtonDown += TreeView_PreviewMouseDown;
         DataTreeView.PreviewMouseMove += TreeView_PreviewMouseMove;
         DataTreeView.PreviewMouseLeftButtonUp += TreeView_PreviewMouseUp;
-        DataTreeView.PreviewMouseUp += TreeView_PreviewMouseUpMiddle;
 
         // 启动时应用保存的主题
         if (_vm != null)
@@ -491,20 +488,13 @@ public partial class MainWindow : Window
 
     private void TreeView_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
-        // 左键拖拽=添加曲线；中键拖拽=把该列设为横坐标
-        if (e.ChangedButton is not (MouseButton.Left or MouseButton.Middle)) return;
-
-        _dragButton = e.ChangedButton;
         _dragStartPoint = e.GetPosition(null);
         _isDragging = false;
     }
 
     private void TreeView_PreviewMouseMove(object sender, MouseEventArgs e)
     {
-        bool pressed = _dragButton == MouseButton.Middle
-            ? e.MiddleButton == MouseButtonState.Pressed
-            : e.LeftButton == MouseButtonState.Pressed;
-        if (!pressed) return;
+        if (e.LeftButton != MouseButtonState.Pressed) return;
 
         var pos = e.GetPosition(null);
         var diff = pos - _dragStartPoint;
@@ -525,20 +515,11 @@ public partial class MainWindow : Window
         data.SetData("ColumnFile", col.ParentFileName);
         data.SetData("ColumnName", col.Name);
 
-        bool asXAxis = _dragButton == MouseButton.Middle;
-        if (asXAxis)
-            data.SetData("ColumnAsXAxis", true);
-
-        DragDrop.DoDragDrop(tvi, data, asXAxis ? DragDropEffects.Link : DragDropEffects.Copy);
+        DragDrop.DoDragDrop(tvi, data, DragDropEffects.Copy);
         _isDragging = false;
     }
 
     private void TreeView_PreviewMouseUp(object sender, MouseButtonEventArgs e)
-    {
-        _isDragging = false;
-    }
-
-    private void TreeView_PreviewMouseUpMiddle(object sender, MouseButtonEventArgs e)
     {
         _isDragging = false;
     }
@@ -633,14 +614,10 @@ public partial class MainWindow : Window
     {
         if (e.Data.GetDataPresent("ColumnName"))
         {
-            // 中键拖拽=设为横坐标（橙色边框 + 链接光标），左键拖拽=添加曲线（蓝色）
-            bool asXAxis = e.Data.GetDataPresent("ColumnAsXAxis");
-            e.Effects = asXAxis ? DragDropEffects.Link : DragDropEffects.Copy;
+            e.Effects = DragDropEffects.Copy;
             if (sender is Border b)
             {
-                b.BorderBrush = new SolidColorBrush(asXAxis
-                    ? System.Windows.Media.Colors.Orange
-                    : System.Windows.Media.Colors.DodgerBlue);
+                b.BorderBrush = new SolidColorBrush(System.Windows.Media.Colors.DodgerBlue);
                 b.BorderThickness = new Thickness(2);
             }
         }
@@ -654,7 +631,7 @@ public partial class MainWindow : Window
     private void ChartArea_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = e.Data.GetDataPresent("ColumnName")
-            ? (e.Data.GetDataPresent("ColumnAsXAxis") ? DragDropEffects.Link : DragDropEffects.Copy)
+            ? DragDropEffects.Copy
             : DragDropEffects.None;
         e.Handled = true;
     }
@@ -692,15 +669,6 @@ public partial class MainWindow : Window
         var panel = (sender as FrameworkElement)?.DataContext as ChartPanel;
         if (panel == null) return;
 
-        // 中键拖拽：把该列设为该图表的横坐标（不添加曲线）
-        if (e.Data.GetDataPresent("ColumnAsXAxis"))
-        {
-            _vm.StatusText = panel.SetXAxisColumn(colName)
-                ? $"{panel.Title}: 横坐标已设为 [{colName}]"
-                : $"{panel.Title}: 无法把 [{colName}] 设为横坐标（该列不在此图表的数据中，或图表为空）";
-            return;
-        }
-
         panel.AddCurve(column);
         _vm.StatusText = $"已添加: {colName} → {panel.Title}";
     }
@@ -709,20 +677,104 @@ public partial class MainWindow : Window
 
     #region 曲线删除
 
+    // 图例右键按下时命中到的目标，等抬起再弹菜单
+    private CurveItem? _pendingLegendCurve;
+    private ChartPanel? _pendingLegendPanel;
+
     /// <summary>
-    /// 图例区域右键隧道事件：标签上右键直接按该列排列，空白处弹菜单
+    /// 图例区域右键按下：只记录命中的曲线/面板并吃掉事件。
+    /// 图例浮层是 WpfPlot 的兄弟元素（浮在上面），事件不会冒到 WpfPlot，
+    /// 这里 Handled 是为了不让 WpfPlot 把这次右键当成框选缩放的起点。
     /// </summary>
     private void LegendArea_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement fe) return;
-        var panel = fe.DataContext as ChartPanel;
+        if (fe.DataContext is not ChartPanel panel) return;
+
+        _pendingLegendPanel = panel;
+        _pendingLegendCurve = FindCurveItemAt(e.OriginalSource as DependencyObject);
+
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// 图例区域右键抬起：命中标签 → 曲线菜单（含"作为横坐标"），空白处 → 图表菜单。
+    /// 放在抬起而不是按下，避免菜单刚打开就被同一次鼠标抬起当成点击直接执行。
+    /// </summary>
+    private void LegendArea_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement fe) return;
+
+        var panel = _pendingLegendPanel ?? fe.DataContext as ChartPanel;
+        var curve = _pendingLegendCurve ?? FindCurveItemAt(e.OriginalSource as DependencyObject);
+
+        _pendingLegendPanel = null;
+        _pendingLegendCurve = null;
+
         if (panel == null) return;
 
-        // 图例区域右键统一弹出菜单（切换横坐标改为"中键拖拽列名到图表"）
-        var cm = BuildChartContextMenu(panel);
+        var cm = curve != null
+            ? BuildCurveContextMenu(panel, curve)
+            : BuildChartContextMenu(panel);
+
+        cm.PlacementTarget = fe;
         cm.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
         cm.IsOpen = true;
+
         e.Handled = true;
+    }
+
+    /// <summary>从命中的元素向上找，看是否落在某条曲线的图例标签上</summary>
+    private static CurveItem? FindCurveItemAt(DependencyObject? hit)
+    {
+        while (hit != null)
+        {
+            if (hit is FrameworkElement elem && elem.DataContext is CurveItem curve)
+                return curve;
+
+            hit = VisualTreeHelper.GetParent(hit);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 曲线标签右键菜单：作为横坐标 / 按索引排列 / 移除曲线
+    /// </summary>
+    private ContextMenu BuildCurveContextMenu(ChartPanel panel, CurveItem curve)
+    {
+        var cm = new ContextMenu();
+
+        var miAsX = new MenuItem { Header = $"作为横坐标（{curve.Name}）", FontSize = 13 };
+        miAsX.Click += (_, _) =>
+        {
+            if (panel.SetXAxisColumn(curve.Column.Name))
+            {
+                if (_vm != null)
+                    _vm.StatusText = $"{panel.Title}: 横坐标已设为 [{curve.Column.Name}]";
+            }
+            else if (_vm != null)
+            {
+                _vm.StatusText = $"{panel.Title}: 无法把 [{curve.Column.Name}] 设为横坐标";
+            }
+        };
+        cm.Items.Add(miAsX);
+
+        var miIndex = new MenuItem { Header = "按索引排列（取消）", FontSize = 13 };
+        miIndex.Click += (_, _) => XAxisMode_IndexBased_Click_ForPanel(panel);
+        cm.Items.Add(miIndex);
+
+        cm.Items.Add(new Separator());
+
+        var miRemove = new MenuItem { Header = "移除该曲线", FontSize = 13 };
+        miRemove.Click += (_, _) =>
+        {
+            panel.RemoveCurve(curve);
+            if (_vm != null)
+                _vm.StatusText = $"已移除: {curve.Name}";
+        };
+        cm.Items.Add(miRemove);
+
+        return cm;
     }
 
     /// <summary>
@@ -741,7 +793,7 @@ public partial class MainWindow : Window
         cm.Items.Add(new Separator());
         cm.Items.Add(new MenuItem
         {
-            Header = "设置横坐标：中键把左侧列名拖到图表",
+            Header = "设置横坐标：右键某条曲线的图例标签",
             FontSize = 12,
             IsEnabled = false
         });

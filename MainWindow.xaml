@@ -213,7 +213,8 @@
                                             Background="Transparent"
                                             VerticalAlignment="Top"
                                             HorizontalAlignment="Left"
-                                            PreviewMouseRightButtonDown="LegendArea_PreviewMouseRightButtonDown">
+                                            PreviewMouseRightButtonDown="LegendArea_PreviewMouseRightButtonDown"
+                                            PreviewMouseRightButtonUp="LegendArea_PreviewMouseRightButtonUp">
                                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                                             <ItemsControl ItemsSource="{Binding Curves}">
                                                 <ItemsControl.ItemsPanel>
