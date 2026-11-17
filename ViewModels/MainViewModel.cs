@@ -337,8 +337,7 @@ public partial class ChartPanel : ObservableObject
             return;
         }
 
-        var (positions, labels) = TimeAxisFormatter.BuildTicks(minY, maxY);
-        Plot.Axes.Left.TickGenerator = new ScottPlot.TickGenerators.NumericManual(positions, labels);
+        Plot.Axes.Left.TickGenerator = new TimeTickGenerator();
         IsYAxisTime = true;
         CurrentYSpan = maxY - minY;
     }
@@ -618,8 +617,8 @@ public partial class ChartPanel : ObservableObject
 
             if (IsXAxisTime && xRange.HasValue)
             {
-                var (tickPositions, tickLabels) = TimeAxisFormatter.BuildTicks(xRange.Value.Min, xRange.Value.Max);
-                Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.NumericManual(tickPositions, tickLabels);
+                // 时间刻度：随可视范围与面板宽度动态重算（与索引模式的自动刻度行为一致）
+                Plot.Axes.Bottom.TickGenerator = new TimeTickGenerator();
             }
             else
             {

@@ -26,13 +26,23 @@ public static class TimeAxisFormatter
         if (double.IsNaN(span) || double.IsInfinity(span) || span <= 0)
             return 1;
 
-        double raw = span / Math.Max(1, targetTicks);
-        foreach (double step in NiceSteps)
-        {
-            if (step >= raw)
-                return step;
-        }
-        return NiceSteps[^1];
+        targetTicks = Math.Max(2, targetTicks);
+        double raw = span / targetTicks;
+
+        int idx = Array.FindIndex(NiceSteps, s => s >= raw);
+        if (idx < 0) return NiceSteps[^1];
+        if (idx == 0) return NiceSteps[0];
+
+        // 在相邻两个候选步长中选"刻度数更接近目标"的那个，
+        // 避免 110 秒要 6 个刻度时直接跳到 30 秒步长、只剩 4 个刻度
+        double bigger = NiceSteps[idx];
+        double smaller = NiceSteps[idx - 1];
+        double countWithBigger = span / bigger;
+        double countWithSmaller = span / smaller;
+
+        return Math.Abs(countWithSmaller - targetTicks) < Math.Abs(countWithBigger - targetTicks)
+            ? smaller
+            : bigger;
     }
 
     /// <summary>生成时间刻度：位置数组 + 对应标签</summary>
