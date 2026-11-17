@@ -91,17 +91,20 @@ public class CsvFlightImportService : IFlightImportService
         var columnData = new Dictionary<string, List<double>>();
         var columnIsRcFormula = new Dictionary<string, bool>();
         var columnRcFormula = new Dictionary<string, string>();
+        var columnAbsoluteTicks = new Dictionary<string, List<long?>>();
         foreach (var h in headers)
         {
             columnData[h] = new List<double>(65536);
             columnIsRcFormula[h] = !computedColByName.ContainsKey(h);
             columnRcFormula[h] = string.Empty;
+            columnAbsoluteTicks[h] = new List<long?>(65536);
         }
         int rowCount = 0;
 
         // 列类型统计：按时间格式解析成功的次数 / 按纯数字解析成功的次数
         var columnTimeHits = new Dictionary<string, int>();
         var columnNumberHits = new Dictionary<string, int>();
+
 
         // 流式逐行读取
         string? line;
@@ -114,6 +117,9 @@ public class CsvFlightImportService : IFlightImportService
             {
                 string trimmed = values[i].Trim();
                 string colName = headers[i];
+
+                // 与 columnData 对齐：每个单元格占一个位置，绝对时间行随后填 Ticks
+                columnAbsoluteTicks[colName].Add(null);
 
                 // 表头已识别为计算列 → 直接按数值解析
                 if (computedColByName.ContainsKey(colName))
@@ -141,11 +147,14 @@ public class CsvFlightImportService : IFlightImportService
                     }
                     else
                     {
-                        double? timeVal = ParseTimeString(trimmed);
-                        if (timeVal.HasValue)
+                        TimeParsed? parsed = ParseTimeString(trimmed);
+                        if (parsed.HasValue)
                         {
-                            columnData[colName].Add(timeVal.Value);
+                            columnData[colName].Add(parsed.Value.Seconds);
                             columnTimeHits[colName] = columnTimeHits.GetValueOrDefault(colName) + 1;
+
+                            if (parsed.Value.Ticks.HasValue)
+                                columnAbsoluteTicks[colName][^1] = parsed.Value.Ticks;
                         }
                         else
                             columnData[colName].Add(double.NaN);
@@ -182,30 +191,47 @@ public class CsvFlightImportService : IFlightImportService
         {
             // 首列被认定为时间轴，即使填的是纯数值秒数也算时间列
             flight.TimeColumns.Add(firstCol);
+        }
 
-            var timeArr = columnData[firstCol].ToArray();
+        // 绝对时间统一转为"相对该列首行的秒数"（对所有时间列生效，不再只处理首列）
+        foreach (var colName in flight.TimeColumns)
+        {
+            if (!columnData.TryGetValue(colName, out var list) || list.Count == 0) continue;
 
-            // 检测是否为 DateTime 绝对秒数（值大于 1e9 即约 31 年的秒数）
-            // DateTime 2026 年的秒数约为 6.38e16，远大于时间戳秒数
-            if (timeArr.Length > 0 && timeArr[0] > 1e9)
+            var ticksList = columnAbsoluteTicks[colName];
+
+            // ① yyyy-MM-dd HH:mm:ss 这类绝对时间：用 Ticks 整数相减后再折算秒，避免大数浮点误差
+            int firstTickIdx = ticksList.FindIndex(t => t.HasValue);
+            if (firstTickIdx >= 0)
             {
-                // 转换为相对秒数（以第一行为基准）
-                double baseTime = timeArr[0];
-                for (int i = 0; i < timeArr.Length; i++)
+                long baseTicks = ticksList[firstTickIdx]!.Value;
+                flight.TimeColumnStartTimes[colName] = new DateTime(baseTicks);
+
+                for (int i = 0; i < list.Count && i < ticksList.Count; i++)
                 {
-                    if (!double.IsNaN(timeArr[i]))
-                        timeArr[i] = timeArr[i] - baseTime;
+                    if (ticksList[i].HasValue)
+                        list[i] = (ticksList[i]!.Value - baseTicks) / (double)TimeSpan.TicksPerSecond;
                 }
-                // 同步更新 Parameters 中该列的值
-                columnData[firstCol] = new List<double>(timeArr);
+                continue;
             }
 
-            flight.Time = timeArr;
+            // ② 纯数值的时间戳（如 Unix 秒，>1e9）也按相对首行处理
+            int firstValid = list.FindIndex(v => !double.IsNaN(v));
+            if (firstValid < 0) continue;
+
+            double baseValue = list[firstValid];
+            if (baseValue <= 1e9) continue;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!double.IsNaN(list[i]))
+                    list[i] -= baseValue;
+            }
         }
-        else
-        {
-            flight.Time = Enumerable.Range(0, rowCount).Select(i => (double)i).ToArray();
-        }
+
+        flight.Time = looksLikeTime
+            ? columnData[firstCol].ToArray()
+            : Enumerable.Range(0, rowCount).Select(i => (double)i).ToArray();
 
         // 将 List<double> 转为 double[] 并存入 Parameters
         foreach (var colName in headers)
@@ -289,36 +315,50 @@ public class CsvFlightImportService : IFlightImportService
         return count == 0 ? name : $"{name}_{count}";
     }
 
+    /// <summary>时间解析结果：秒数 + 原始绝对时间 Ticks（仅绝对时间格式时非空）</summary>
+    private readonly record struct TimeParsed(double Seconds, long? Ticks);
+
+    /// <summary>严格匹配的日期时间格式（补零形式，解析最快）</summary>
+    private static readonly string[] StrictDateTimeFormats =
+    [
+        "yyyy-MM-dd HH:mm:ss.fff",
+        "yyyy-MM-dd HH:mm:ss.ff",
+        "yyyy-MM-dd HH:mm:ss.f",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy/MM/dd HH:mm:ss.fff",
+        "yyyy/MM/dd HH:mm:ss.ff",
+        "yyyy/MM/dd HH:mm:ss.f",
+        "yyyy/MM/dd HH:mm:ss",
+        "yyyy-MM-ddTHH:mm:ss.fff",
+        "yyyy-MM-ddTHH:mm:ss",
+    ];
+
     /// <summary>
-    /// 解析时间格式字符串为秒数（DateTime格式时为相对第一行的偏移秒数）
-    /// 支持格式: yyyy-MM-dd HH:mm:ss.fff, HH:MM:SS.sss, MM:SS.s, MM:SS.ss, MM:SS
+    /// 解析时间格式字符串为秒数。
+    /// 支持：完整日期时间（严格补零形式 + 宽松形式，含不补零、AM/PM、时区、中文日期）、
+    /// HH:MM:SS.sss、MM:SS.s。
+    /// 绝对时间返回 Ticks 折算的秒数，由 Import 统一减去该列首行值转为相对秒数。
     /// </summary>
-    private static double? ParseTimeString(string input)
+    private static TimeParsed? ParseTimeString(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
             return null;
 
-        // 优先尝试完整日期时间格式（含空格分隔的日期部分）
-        // 匹配: 2026-06-03 09:04:34.180, 2026/06/03 09:04:34, 2026-06-03T09:04:34.180 等
-        if (input.Length > 10 && (input.Contains(' ') || input.Contains('T')))
+        // 完整日期时间：必须同时含 ':'（纯日期没有时间信息，不当作时间列）
+        // 例: 2026-06-03 09:04:34.180 / 2026-06-03 9:04:34 / 2026/6/3 9:04:34 AM / 2026-06-03T09:04:34.123Z
+        if (input.Length > 10 && input.Contains(':') && (input.Contains(' ') || input.Contains('T')))
         {
-            // 尝试常见的日期时间格式
-            string[] formats = [
-                "yyyy-MM-dd HH:mm:ss.fff",
-                "yyyy-MM-dd HH:mm:ss.ff",
-                "yyyy-MM-dd HH:mm:ss.f",
-                "yyyy-MM-dd HH:mm:ss",
-                "yyyy/MM/dd HH:mm:ss.fff",
-                "yyyy/MM/dd HH:mm:ss.ff",
-                "yyyy/MM/dd HH:mm:ss.f",
-                "yyyy/MM/dd HH:mm:ss",
-                "yyyy-MM-ddTHH:mm:ss.fff",
-                "yyyy-MM-ddTHH:mm:ss",
-            ];
-            if (DateTime.TryParseExact(input, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+            if (DateTime.TryParseExact(input, StrictDateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
             {
-                // 返回 Ticks 作为临时值，后续在 Import 中统一转换为相对秒数
-                return dt.Ticks / (double)TimeSpan.TicksPerSecond;
+                return new TimeParsed(0, dt.Ticks);
+            }
+
+            // 宽松解析统一取"墙钟时间"（DateTimeOffset.DateTime 不做时区换算），
+            // 否则同一列里 2026-06-03T09:04:38Z 与 2026-06-03 09:04:34 会差出时区偏移
+            if (DateTimeOffset.TryParse(input, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var dto)
+                || DateTimeOffset.TryParse(input, CultureInfo.CurrentCulture, DateTimeStyles.AllowWhiteSpaces, out dto))
+            {
+                return new TimeParsed(0, dto.DateTime.Ticks);
             }
         }
 
@@ -331,7 +371,7 @@ public class CsvFlightImportService : IFlightImportService
                 int.TryParse(parts[1], out int minutes) &&
                 double.TryParse(parts[2], NumberStyles.Any, CultureInfo.InvariantCulture, out double seconds))
             {
-                return hours * 3600.0 + minutes * 60.0 + seconds;
+                return new TimeParsed(hours * 3600.0 + minutes * 60.0 + seconds, null);
             }
         }
         // MM:SS.s 格式（2个部分）
@@ -340,7 +380,7 @@ public class CsvFlightImportService : IFlightImportService
             if (int.TryParse(parts[0], out int minutes) &&
                 double.TryParse(parts[1], NumberStyles.Any, CultureInfo.InvariantCulture, out double seconds))
             {
-                return minutes * 60.0 + seconds;
+                return new TimeParsed(minutes * 60.0 + seconds, null);
             }
         }
 
