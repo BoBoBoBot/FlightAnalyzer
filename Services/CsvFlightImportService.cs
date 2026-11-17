@@ -192,9 +192,42 @@ public class CsvFlightImportService : IFlightImportService
         bool looksLikeTime = columnData[firstCol].Count > 2
             && columnData[firstCol].Take(100).All(v => !double.IsNaN(v));
 
-        // 时间列只按"文本能按时间格式解析"判定（见上面的 timeHits 统计）。
-        // 纯数值列不再按列名猜单位：TimeUs/TimeMs 这类微秒/毫秒列若被当成秒，
-        // 坐标轴会出现 1327:59:26 这种荒谬值，刻度也会爆成几百个。
+        // 纯数值时间列：列名带时间语义（Time / TimeMs / TimeUs / 时间…）且单调不减时，
+        // 按列名单位换算成秒后再作为时间列（TimeUs 的微秒 ÷1e6、TimeMs 的毫秒 ÷1e3）。
+        // 换算后量级正常，坐标轴既能显示时间格式，也不会出现 1327:59:26 或几百个刻度。
+        foreach (var colName in headers)
+        {
+            if (flight.TimeColumns.Contains(colName)) continue;
+            if (columnTimeHits.GetValueOrDefault(colName) > 0) continue;
+            if (!TryGetTimeUnitFactor(colName, out double unitFactor)) continue;
+            if (!columnData.TryGetValue(colName, out var colValues) || colValues.Count < 3) continue;
+
+            // 前 100 行必须无缺失且单调不减，避免把"看起来像时间"的普通列误判
+            var sample = colValues.Take(Math.Min(100, colValues.Count)).ToArray();
+            if (sample.Any(double.IsNaN)) continue;
+
+            bool monotonic = true;
+            for (int i = 1; i < sample.Length; i++)
+            {
+                if (sample[i] < sample[i - 1])
+                {
+                    monotonic = false;
+                    break;
+                }
+            }
+            if (!monotonic) continue;
+
+            if (unitFactor != 1.0)
+            {
+                for (int i = 0; i < colValues.Count; i++)
+                {
+                    if (!double.IsNaN(colValues[i]))
+                        colValues[i] *= unitFactor;
+                }
+            }
+
+            flight.TimeColumns.Add(colName);
+        }
 
         // 时间列处理：默认减去该列首行转为相对秒数（设置项"时间格式首行差值"可关闭）
         foreach (var colName in flight.TimeColumns)
@@ -403,6 +436,29 @@ public class CsvFlightImportService : IFlightImportService
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 按列名判断时间列的单位：秒(s)/毫秒(ms)/微秒(us)/纳秒(ns)。
+    /// 不是时间列返回 false。单位只从列名读取，猜不到就按秒处理。
+    /// </summary>
+    private static bool TryGetTimeUnitFactor(string name, out double factor)
+    {
+        factor = 1;
+
+        string n = name.Trim().ToLowerInvariant();
+        bool timeLike = n is "t" or "time" or "ms" or "us" or "µs"
+                        || n.Contains("time") || n.Contains("时间") || n.Contains("时刻");
+        if (!timeLike) return false;
+
+        if (n.EndsWith("us") || n.EndsWith("µs") || n.Contains("微秒"))
+            factor = 1e-6;
+        else if (n.EndsWith("ms") || n.Contains("毫秒"))
+            factor = 1e-3;
+        else if (n.EndsWith("ns") || n.Contains("纳秒"))
+            factor = 1e-9;
+
+        return true;
     }
 
     private static char DetectDelimiter(string headerLine)

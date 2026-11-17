@@ -122,7 +122,7 @@ public partial class ChartPanel : ObservableObject
     public bool IsDark { get; set; }
 
     /// <summary>底部显示文本</summary>
-    public string DisplayText => Curves.Count > 0 ? $"{Title} ({Curves.Count}条)" : "拖拽列名到此处";
+    public string DisplayText => Curves.Count > 0 ? $"{Title} ({Curves.Count}条)" : "拖拽列名到此处（中键拖拽=设为横坐标）";
 
     private static readonly ScottPlot.Color[] Palette =
     [
@@ -235,6 +235,24 @@ public partial class ChartPanel : ObservableObject
         {
             XAxisColumnName = null;
         }
+    }
+
+    /// <summary>
+    /// 把指定列设为该图表的X轴（中键拖拽列名到图表时调用）。
+    /// 该列必须存在于本图表已有曲线的数据中，否则返回 false。
+    /// </summary>
+    public bool SetXAxisColumn(string columnName)
+    {
+        if (string.IsNullOrEmpty(columnName) || Curves.Count == 0) return false;
+        if (!Curves.Any(c => c.Column.Data.Parameters.ContainsKey(columnName))) return false;
+
+        // 先补进可用列表，否则 UpdateAvailableXAxisColumns 会把选择清空
+        if (!AvailableXAxisColumns.Contains(columnName))
+            AvailableXAxisColumns.Add(columnName);
+
+        XAxisMode = XAxisMode.ColumnBased;
+        XAxisColumnName = columnName;
+        return true;
     }
 
     /// <summary>
