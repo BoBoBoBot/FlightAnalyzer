@@ -46,6 +46,18 @@ public class FlightData
     /// <summary>列顺序（保持CSV中的列排列，用于RC偏移计算）</summary>
     public List<string> ColumnOrder { get; set; } = new();
 
+    /// <summary>
+    /// 时间列集合（列名）。导入时标记，决定坐标轴是否用时间刻度。
+    /// </summary>
+    public HashSet<string> TimeColumns { get; set; } = new();
+
+    /// <summary>
+    /// 各时间列的绝对时间起始值（列名 → 首行 DateTime）。
+    /// 仅当该列原本是 yyyy-MM-dd HH:mm:ss 这类绝对时间时才有记录，
+    /// 数值统一按"相对首行的秒数"存储，这里保留原始起点以便还原。
+    /// </summary>
+    public Dictionary<string, DateTime> TimeColumnStartTimes { get; set; } = new();
+
     /// <summary>计算列公式：列名 → 原始公式（如 "${电流}-${电流表}+10"）</summary>
     public Dictionary<string, string> ComputedColumnFormulas { get; set; } = new();
 
@@ -57,8 +69,6 @@ public class FlightData
 
     /// <summary>
     /// 判断某列是否为时间列（决定图表该用时间刻度还是数字刻度）。
-    /// 暂时以"文件首列即时间轴"判定。
     /// </summary>
-    public bool IsTimeColumn(string columnName)
-        => ColumnOrder.Count > 0 && ColumnOrder[0] == columnName;
+    public bool IsTimeColumn(string columnName) => TimeColumns.Contains(columnName);
 }

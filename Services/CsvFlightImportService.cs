@@ -99,6 +99,10 @@ public class CsvFlightImportService : IFlightImportService
         }
         int rowCount = 0;
 
+        // 列类型统计：按时间格式解析成功的次数 / 按纯数字解析成功的次数
+        var columnTimeHits = new Dictionary<string, int>();
+        var columnNumberHits = new Dictionary<string, int>();
+
         // 流式逐行读取
         string? line;
         while ((line = reader.ReadLine()) != null)
@@ -133,12 +137,16 @@ public class CsvFlightImportService : IFlightImportService
                     if (double.TryParse(trimmed, NumberStyles.Any, CultureInfo.InvariantCulture, out double val))
                     {
                         columnData[colName].Add(val);
+                        columnNumberHits[colName] = columnNumberHits.GetValueOrDefault(colName) + 1;
                     }
                     else
                     {
                         double? timeVal = ParseTimeString(trimmed);
                         if (timeVal.HasValue)
+                        {
                             columnData[colName].Add(timeVal.Value);
+                            columnTimeHits[colName] = columnTimeHits.GetValueOrDefault(colName) + 1;
+                        }
                         else
                             columnData[colName].Add(double.NaN);
                     }
@@ -154,6 +162,17 @@ public class CsvFlightImportService : IFlightImportService
 
         progress?.Report(1.0);
 
+        // 标记时间列：该列文本以时间格式解析为主（时间命中数不少于数字命中数）
+        foreach (var colName in headers)
+        {
+            int timeHits = columnTimeHits.GetValueOrDefault(colName);
+            if (timeHits == 0) continue;
+
+            int numberHits = columnNumberHits.GetValueOrDefault(colName);
+            if (timeHits >= numberHits)
+                flight.TimeColumns.Add(colName);
+        }
+
         // 设置时间轴（用行号或第一列）
         string firstCol = headers[0];
         bool looksLikeTime = columnData[firstCol].Count > 2
@@ -161,6 +180,9 @@ public class CsvFlightImportService : IFlightImportService
 
         if (looksLikeTime)
         {
+            // 首列被认定为时间轴，即使填的是纯数值秒数也算时间列
+            flight.TimeColumns.Add(firstCol);
+
             var timeArr = columnData[firstCol].ToArray();
 
             // 检测是否为 DateTime 绝对秒数（值大于 1e9 即约 31 年的秒数）
