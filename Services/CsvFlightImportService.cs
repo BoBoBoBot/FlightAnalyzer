@@ -10,7 +10,11 @@ public interface IFlightImportService
     /// <summary>
     /// 导入CSV，支持进度回调
     /// </summary>
-    FlightData Import(string filePath, IProgress<double>? progress = null);
+    /// <param name="subtractFirstRowTime">
+    /// 时间列是否减去首行转为相对秒数（设置里的"时间格式首行差值"）。
+    /// false 时保留原始绝对时间（如 yyyy-MM-dd HH:mm:ss 折算的秒数）。
+    /// </param>
+    FlightData Import(string filePath, IProgress<double>? progress = null, bool subtractFirstRowTime = true);
 }
 
 public class CsvFlightImportService : IFlightImportService
@@ -23,7 +27,7 @@ public class CsvFlightImportService : IFlightImportService
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
-    public FlightData Import(string filePath, IProgress<double>? progress = null)
+    public FlightData Import(string filePath, IProgress<double>? progress = null, bool subtractFirstRowTime = true)
     {
         var flight = new FlightData
         {
@@ -197,29 +201,34 @@ public class CsvFlightImportService : IFlightImportService
             flight.TimeColumns.Add(firstCol);
         }
 
-        // 绝对时间统一转为"相对该列首行的秒数"（对所有时间列生效，不再只处理首列）
+        // 时间列处理：默认减去该列首行转为相对秒数（设置项"时间格式首行差值"可关闭）
         foreach (var colName in flight.TimeColumns)
         {
             if (!columnData.TryGetValue(colName, out var list) || list.Count == 0) continue;
 
             var ticksList = columnAbsoluteTicks[colName];
 
-            // ① yyyy-MM-dd HH:mm:ss 这类绝对时间：用 Ticks 整数相减后再折算秒，避免大数浮点误差
+            // ① yyyy-MM-dd HH:mm:ss 这类绝对时间：用 Ticks 整数运算，避免 6.4e10 量级的浮点误差
             int firstTickIdx = ticksList.FindIndex(t => t.HasValue);
             if (firstTickIdx >= 0)
             {
                 long baseTicks = ticksList[firstTickIdx]!.Value;
                 flight.TimeColumnStartTimes[colName] = new DateTime(baseTicks);
 
+                // 关闭差值时原点取 0，即保留原始绝对时间
+                long origin = subtractFirstRowTime ? baseTicks : 0;
+
                 for (int i = 0; i < list.Count && i < ticksList.Count; i++)
                 {
                     if (ticksList[i].HasValue)
-                        list[i] = (ticksList[i]!.Value - baseTicks) / (double)TimeSpan.TicksPerSecond;
+                        list[i] = (ticksList[i]!.Value - origin) / (double)TimeSpan.TicksPerSecond;
                 }
                 continue;
             }
 
             // ② 纯数值的时间戳（如 Unix 秒，>1e9）也按相对首行处理
+            if (!subtractFirstRowTime) continue;
+
             int firstValid = list.FindIndex(v => !double.IsNaN(v));
             if (firstValid < 0) continue;
 

@@ -4,7 +4,7 @@
         xmlns:scottplot="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
         xmlns:vm="clr-namespace:FlightAnalyzer.ViewModels"
         xmlns:local="clr-namespace:FlightAnalyzer"
-        Title="飞行数据分析" Height="750" Width="1200"
+        Title="数据分析" Height="750" Width="1200"
         WindowStartupLocation="CenterScreen">
     <Window.DataContext>
         <vm:MainViewModel />

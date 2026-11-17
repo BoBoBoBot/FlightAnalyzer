@@ -34,6 +34,13 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private float _dataPointSize = 3.2f;
 
+    /// <summary>
+    /// 时间格式首行差值：开启时时间列统一减去该列首行值，显示为相对首行的秒数；
+    /// 关闭时保留原始绝对时间（如 2026-06-03 09:04:34.100 折算后的秒数）。
+    /// </summary>
+    [ObservableProperty]
+    private bool _timeFirstRowDiff = true;
+
     /// <summary>帧间隔变化后触发</summary>
     public event Action? FrameIntervalChanged;
 

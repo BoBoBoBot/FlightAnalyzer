@@ -142,6 +142,18 @@
 
                     </DockPanel>
 
+                    <DockPanel Margin="0,3,0,3">
+                        <TextBlock Text="时间格式首行差值"
+                                   HorizontalAlignment="Left"
+                                   VerticalAlignment="Center"
+                                   FontSize="13"
+                                   Margin="0,0,8,0"
+                                   ToolTip="开启：时间列减去该列首行，显示为相对首行的秒数（如 00:05.3）；关闭：保留原始绝对时间（如 2026-06-03 09:04:34 折算出的秒数）。修改后需重新导入文件才生效"/>
+                        <CheckBox Margin="0,6,0,0"
+                                  HorizontalAlignment="Right"
+                                  VerticalAlignment="Bottom"
+                                  IsChecked="{Binding TimeFirstRowDiff}"/>
+                    </DockPanel>
 
 
 

@@ -868,7 +868,7 @@ public partial class MainViewModel : ObservableObject
                     ProgressText = $"{p * 100:F0}%";
                 });
 
-                var flight = await Task.Run(() => _importService.Import(filePath, progress));
+                var flight = await Task.Run(() => _importService.Import(filePath, progress, Settings.TimeFirstRowDiff));
 
                 var fileNode = new FileNode { FileName = flight.Name, Data = flight };
                 foreach (var colName in flight.Parameters.Keys)
@@ -903,7 +903,7 @@ public partial class MainViewModel : ObservableObject
         var fileName = System.IO.Path.GetFileNameWithoutExtension(filePath);
         StatusText = $"正在导入: {fileName}...";
 
-        var flight = _importService.Import(filePath);
+        var flight = _importService.Import(filePath, null, Settings.TimeFirstRowDiff);
 
         var fileNode = new FileNode { FileName = flight.Name, Data = flight };
         foreach (var colName in flight.Parameters.Keys)
@@ -927,7 +927,7 @@ public partial class MainViewModel : ObservableObject
     /// </summary>
     public FlightData? ImportFileWithProgress(string filePath, IProgress<double>? progress = null)
     {
-        return _importService.Import(filePath, progress);
+        return _importService.Import(filePath, progress, Settings.TimeFirstRowDiff);
     }
 
     /// <summary>
