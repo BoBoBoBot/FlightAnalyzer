@@ -35,7 +35,8 @@
                 </Grid.ColumnDefinitions>
                 <TextBox Grid.Column="0" x:Name="FormulaBox" Height="30" Padding="6,4"
                          VerticalContentAlignment="Center" FontSize="13"
-                         TextChanged="FormulaBox_TextChanged"/>
+                         TextChanged="FormulaBox_TextChanged"
+                         SelectionChanged="FormulaBox_SelectionChanged"/>
                 <Button Grid.Column="1" Content="!" Width="30" Height="30" Margin="6,0,0,0"
                         MinHeight="0" Padding="0" VerticalAlignment="Center"
                         FontSize="14" FontWeight="Bold"
@@ -56,7 +57,15 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="插入列:" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <ComboBox Grid.Column="1" x:Name="ColumnPicker" VerticalContentAlignment="Center" FontSize="13"
-                      SelectionChanged="ColumnPicker_SelectionChanged"/>
+                      SelectionChanged="ColumnPicker_SelectionChanged">
+                <!-- 点击项直接插入：popup 内的点击不会路由到 ComboBox，必须挂在项容器上 -->
+                <ComboBox.ItemContainerStyle>
+                    <Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+                        <EventSetter Event="PreviewMouseLeftButtonDown"
+                                     Handler="ColumnItem_PreviewMouseLeftButtonDown"/>
+                    </Style>
+                </ComboBox.ItemContainerStyle>
+            </ComboBox>
             <Button Grid.Column="2" Content="插入" Width="55" Height="28" Margin="8,0,0,0" FontSize="13"
                     Click="InsertColumnName_Click"/>
         </Grid>

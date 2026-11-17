@@ -1,5 +1,8 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
 using FlightAnalyzer.Services;
 
 namespace FlightAnalyzer;
@@ -8,6 +11,15 @@ public partial class AddComputedColumnDialog : Window
 {
     private readonly HashSet<string> _existingColumns;
     private readonly List<string> _allColumnNames;
+
+    /// <summary>"插入列"下拉框的数据视图，用于按 ${ 后已输入的内容实时筛选</summary>
+    private readonly ICollectionView _columnView;
+
+    /// <summary>构造期间忽略下拉框的选中事件（避免初始化时往公式里插东西）</summary>
+    private bool _initializing = true;
+
+    /// <summary>上一次看到的 ${... 前缀，用于判断是否需要重新展开下拉框</summary>
+    private string? _lastRefPrefix;
 
     public string NewColumnName { get; private set; } = string.Empty;
     public string Formula { get; private set; } = string.Empty;
@@ -22,8 +34,12 @@ public partial class AddComputedColumnDialog : Window
         _existingColumns = new HashSet<string>(existingColumns, StringComparer.OrdinalIgnoreCase);
         _allColumnNames = allColumnNames.ToList();
 
-        // 填充下拉框，禁用自身引用避免循环
-        ColumnPicker.ItemsSource = _allColumnNames;
+        // 填充下拉框（用视图包一层，方便按输入内容过滤）
+        _columnView = new CollectionViewSource { Source = _allColumnNames }.View;
+        ColumnPicker.ItemsSource = _columnView;
+        // 关键：ItemsSource 是 CollectionView 时 ComboBox 默认与 CurrentItem 同步，
+        // 过滤刷新后会自动"选中第一项"，用户再点同一项就不会触发 SelectionChanged
+        ColumnPicker.IsSynchronizedWithCurrentItem = false;
         if (!string.IsNullOrEmpty(existingName))
         {
             ColumnPicker.SelectedItem = _allColumnNames.FirstOrDefault(
@@ -39,6 +55,9 @@ public partial class AddComputedColumnDialog : Window
         {
             FormulaBox.Text = existingFormula;
         }
+
+        _initializing = false;
+        ColumnPicker.DropDownClosed += (_, _) => _lastRefPrefix = null;
     }
 
     private void ColumnNameBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -48,12 +67,87 @@ public partial class AddComputedColumnDialog : Window
 
     private void FormulaBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        SyncColumnPickerWithCaret(openDropDown: true);
         ValidateInputs();
+    }
+
+    /// <summary>光标移动（不改文本）时也同步筛选，但不主动展开下拉框</summary>
+    private void FormulaBox_SelectionChanged(object sender, RoutedEventArgs e)
+    {
+        // 光标移进/移出 ${... 时同步；只有前缀变化才会真正展开下拉框
+        SyncColumnPickerWithCaret(openDropDown: true);
+    }
+
+    /// <summary>
+    /// 光标左侧若是未闭合的 "${prefix"，就用 prefix 过滤"插入列"列表并展开下拉框。
+    /// 例如输入 "${电" 时只剩含"电"的列。
+    /// </summary>
+    private void SyncColumnPickerWithCaret(bool openDropDown)
+    {
+        if (_columnView == null || _initializing) return;
+
+        if (TryGetPendingRef(out _, out string prefix))
+        {
+            bool prefixChanged = !string.Equals(prefix, _lastRefPrefix, StringComparison.Ordinal);
+            _lastRefPrefix = prefix;
+            ApplyColumnFilter(prefix);
+
+            if (openDropDown && prefixChanged && _columnView.Cast<object>().Any())
+                ColumnPicker.IsDropDownOpen = true;
+        }
+        else
+        {
+            if (_lastRefPrefix != null)
+            {
+                ColumnPicker.IsDropDownOpen = false;
+                _lastRefPrefix = null;
+            }
+            ApplyColumnFilter(string.Empty);
+        }
+    }
+
+    private void ApplyColumnFilter(string prefix)
+    {
+        _columnView.Filter = string.IsNullOrEmpty(prefix)
+            ? null
+            : o => o is string name && name.Contains(prefix, StringComparison.OrdinalIgnoreCase);
+
+        // 复位选中：否则"第一项已被自动选中"时，用户再点同一项不会触发 SelectionChanged
+        if (ColumnPicker.SelectedIndex != -1)
+            ColumnPicker.SelectedIndex = -1;
+    }
+
+    /// <summary>
+    /// 检查光标左侧是否存在未闭合的 "${"。命中时 refStart = '$' 的位置，prefix = ${ 之后到光标的内容。
+    /// </summary>
+    private bool TryGetPendingRef(out int refStart, out string prefix)
+    {
+        refStart = -1;
+        prefix = string.Empty;
+
+        string text = FormulaBox.Text ?? string.Empty;
+        int caret = Math.Clamp(FormulaBox.CaretIndex, 0, text.Length);
+        if (caret < 2) return false;
+
+        int idx = text.LastIndexOf("${", caret - 1, StringComparison.Ordinal);
+        if (idx < 0) return false;
+
+        // ${ 到光标之间不允许出现 } 或另一个 $，否则说明这个引用已闭合/不是当前引用
+        for (int i = idx + 2; i < caret; i++)
+        {
+            if (text[i] is '}' or '$') return false;
+        }
+
+        refStart = idx;
+        prefix = text[(idx + 2)..caret];
+        return true;
     }
 
     /// <summary>下拉框选择列名时，将 ${列名} 插入公式栏光标位置</summary>
     private void ColumnPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_initializing) return;
+
         // 下拉选择即自动插入（更符合直觉）
         if (ColumnPicker.SelectedItem is string colName)
         {
@@ -61,6 +155,26 @@ public partial class AddComputedColumnDialog : Window
             // 插入后取消选中，允许重复选同一项
             ColumnPicker.SelectedIndex = -1;
         }
+    }
+
+    /// <summary>
+    /// 点击下拉列表项时直接把该列插入公式。
+    /// 挂在项容器上而不是 ComboBox 上：popup 里的点击不会路由到 ComboBox；
+    /// 也不能只靠 SelectionChanged —— 同一项被再次点击时选择没有"变化"，事件不会触发。
+    /// </summary>
+    private void ColumnItem_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not ComboBoxItem { DataContext: string colName }) return;
+
+        // 已经插入过（此时 ${...} 已闭合，不再命中）就直接返回，避免重复插入
+        if (!TryGetPendingRef(out _, out _)) return;
+
+        InsertColumnRef(colName);
+        ColumnPicker.IsDropDownOpen = false;
+        ColumnPicker.SelectedIndex = -1;
+
+        // 消耗掉这次按下，避免 ComboBox 再按"选中项"处理一遍
+        e.Handled = true;
     }
 
     /// <summary>点击"插入"按钮，将下拉框选中列插入公式栏</summary>
@@ -72,10 +186,24 @@ public partial class AddComputedColumnDialog : Window
         }
     }
 
-    /// <summary>在公式栏光标处插入 ${列名}</summary>
+    /// <summary>在公式栏插入 ${列名}：若光标正处在未闭合的 ${前缀 中，则整体替换该片段</summary>
     private void InsertColumnRef(string colName)
     {
+        if (_initializing) return;
+
         string refStr = $"${{{colName}}}";
+
+        if (TryGetPendingRef(out int refStart, out _))
+        {
+            string text = FormulaBox.Text ?? string.Empty;
+            int caret = Math.Clamp(FormulaBox.CaretIndex, 0, text.Length);
+
+            FormulaBox.Text = text[..refStart] + refStr + text[caret..];
+            FormulaBox.CaretIndex = refStart + refStr.Length;
+            FormulaBox.Focus();
+            return;
+        }
+
         InsertAtCaret(refStr);
     }
 
