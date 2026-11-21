@@ -158,6 +158,11 @@ public class CsvFlightImportService : IFlightImportService
                             columnData[colName].Add(parsed.Value.Seconds);
                             columnTimeHits[colName] = columnTimeHits.GetValueOrDefault(colName) + 1;
 
+                            // 记录原字符串的小数位，显示时按原精度还原（不按缩放截小数）
+                            int decimals = CountTimeDecimals(trimmed);
+                            if (decimals > flight.StringTimeDecimals.GetValueOrDefault(colName))
+                                flight.StringTimeDecimals[colName] = decimals;
+
                             if (parsed.Value.Ticks.HasValue)
                                 columnAbsoluteTicks[colName][^1] = parsed.Value.Ticks;
                         }
@@ -424,6 +429,20 @@ public class CsvFlightImportService : IFlightImportService
         "yyyy-MM-ddTHH:mm:ss.fff",
         "yyyy-MM-ddTHH:mm:ss",
     ];
+
+    /// <summary>统计时间字符串里"秒"的小数位（最多 6 位），用于按原始精度显示</summary>
+    private static int CountTimeDecimals(string input)
+    {
+        int colon = input.LastIndexOf(':');
+        if (colon < 0) return 0;
+        int dot = input.IndexOf('.', colon);
+        if (dot < 0 || dot + 1 >= input.Length) return 0;
+
+        int digits = 0;
+        while (dot + 1 + digits < input.Length && char.IsDigit(input[dot + 1 + digits]) && digits < 6)
+            digits++;
+        return digits;
+    }
 
     /// <summary>
     /// 解析时间格式字符串为秒数。

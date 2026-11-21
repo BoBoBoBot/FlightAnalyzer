@@ -1185,37 +1185,30 @@ public partial class MainWindow : Window
     /// <summary>
     /// 在散点数据中对指定X值进行线性插值
     /// </summary>
-    /// <summary>X 轴悬停文本：字符串时间列沿用旧格式，数值时间戳按手动选的单位最高精度显示</summary>
+    /// <summary>X 轴悬停文本：字符串时间列显示原值，数值时间戳从 00:00:00 起累加</summary>
     private static string FormatXAxisHoverText(ChartPanel panel, double value)
     {
         if (!panel.IsXAxisTime || panel.XAxisColumnName == null)
             return value.ToString("F1");
 
-        var mode = panel.GetTimeDisplayMode(panel.XAxisColumnName);
-        return mode == TimeDisplayMode.StringTime
-            ? TimeAxisFormatter.FormatHover(value, panel.CurrentXSpan)
-            : TimeAxisFormatter.FormatHoverDateTime(value, panel.CurrentXSpan,
-                panel.XAxisUnixScale, panel.XAxisUnixOffset, TimeAxisFormatter.DecimalsForMode(mode));
+        return TimeAxisFormatter.FormatTimeValue(value, panel.CurrentXSpan,
+            panel.XAxisUnixScale, panel.XAxisUnixOffset, panel.GetDisplayDecimals(panel.XAxisColumnName));
     }
 
     /// <summary>
-    /// Y 值显示文本：原本的字符串时间列沿用旧格式；数值时间戳只有右键切到时间格式才按最高精度输出；
+    /// Y 值显示文本：字符串时间列显示原值、数值时间戳从 00:00:00 起累加（均按所选单位最高精度）；
     /// 其余按原始值/插值分别用 G / F3
     /// </summary>
     private static string FormatYText(ChartPanel panel, CurveItem curve, double value, bool interpolated)
     {
         var data = curve.Column.Data;
         var mode = data.GetTimeDisplayMode(curve.Column.Name);
-        // 原本就是字符串时间的列沿用旧格式（相对秒 MM:SS）
-        if (mode == TimeDisplayMode.StringTime)
-            return TimeAxisFormatter.FormatHover(value, panel.CurrentYSpan);
-
         if (mode != TimeDisplayMode.Raw)
         {
-            return TimeAxisFormatter.FormatHoverDateTime(value, panel.CurrentYSpan,
+            return TimeAxisFormatter.FormatTimeValue(value, panel.CurrentYSpan,
                 data.GetTimeDisplayScale(curve.Column.Name),
                 data.GetTimeDisplayOffsetSeconds(curve.Column.Name),
-                TimeAxisFormatter.DecimalsForMode(mode));
+                panel.GetDisplayDecimals(curve.Column.Name));
         }
 
         return interpolated ? value.ToString("F3") : value.ToString("G");

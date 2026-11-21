@@ -74,6 +74,9 @@ public class FlightData
     /// </summary>
     public HashSet<string> StringTimeColumns { get; set; } = new();
 
+    /// <summary>字符串时间列在 CSV 中的原始小数位数（秒的小数），用于按原精度显示</summary>
+    public Dictionary<string, int> StringTimeDecimals { get; set; } = new();
+
     /// <summary>
     /// 值为 Unix 秒（绝对时间）的时间列。这类列不做"减首行"归一化，
     /// 坐标轴与图例直接按 yyyy-MM-dd HH:mm:ss 显示。
@@ -136,11 +139,12 @@ public class FlightData
         return unit * rawFactor;
     }
 
-    /// <summary>相对时间列的起点（Unix 秒）；Unix 时间戳列为 0</summary>
+    /// <summary>
+    /// 字符串时间列的显示偏移：CSV 原值当天的时间（秒），不加时区、不加日期；
+    /// 数值时间戳列为 0，即从 00:00:00 开始累加。
+    /// </summary>
     public double GetTimeDisplayOffsetSeconds(string columnName)
-        // start 是 CSV 里的墙钟时间（Kind=Unspecified），按本地时区折算成 Unix 秒；
-        // 格式化时 epoch+秒 再 ToLocalTime，正好还原成原墙钟时间。
         => TimeColumnStartTimes.TryGetValue(columnName, out var start)
-            ? new DateTimeOffset(start).ToUnixTimeSeconds()
+            ? start.TimeOfDay.TotalSeconds
             : 0;
 }

@@ -150,19 +150,23 @@ public partial class ChartPanel : ObservableObject
     public TimeDisplayMode GetTimeDisplayMode(string columnName)
         => FindDataForColumn(columnName)?.GetTimeDisplayMode(columnName) ?? TimeDisplayMode.Raw;
 
+    /// <summary>标签显示精度：字符串时间列按 CSV 原始小数位，数值时间戳按 s/ms/μs 最高精度</summary>
+    public int GetDisplayDecimals(string columnName)
+    {
+        var data = FindDataForColumn(columnName);
+        if (data == null) return -1;
+        return data.GetTimeDisplayMode(columnName) == TimeDisplayMode.StringTime
+            ? data.StringTimeDecimals.GetValueOrDefault(columnName)
+            : TimeAxisFormatter.DecimalsForMode(data.GetTimeDisplayMode(columnName));
+    }
+
     /// <summary>当前 X 轴列是否由用户手动切到了时间显示</summary>
     public bool IsXAxisTime => XAxisMode == XAxisMode.ColumnBased
         && !string.IsNullOrEmpty(XAxisColumnName)
         && GetTimeDisplayMode(XAxisColumnName!) != TimeDisplayMode.Raw;
 
-    /// <summary>X 轴是否以 Unix epoch 为基准（相对时间列带起点偏移）</summary>
-    public bool IsXAxisUnixTime => IsXAxisTime && XAxisUnixOffset == 0;
-
     /// <summary>Y 轴是否按时间显示（每次 Refresh 重新计算）</summary>
     public bool IsYAxisTime { get; private set; }
-
-    /// <summary>Y 轴是否以 Unix epoch 为基准</summary>
-    public bool IsYAxisUnixTime { get; private set; }
 
     /// <summary>Y 轴时间戳换算系数（存储值 × 系数 = 秒）</summary>
     public double YAxisUnixScale { get; private set; } = 1;
@@ -348,7 +352,6 @@ public partial class ChartPanel : ObservableObject
     private void ApplyLeftAxisFormat()
     {
         IsYAxisTime = false;
-        IsYAxisUnixTime = false;
         YAxisUnixScale = 1;
         YAxisUnixOffset = 0;
         CurrentYSpan = 0;
@@ -389,14 +392,18 @@ public partial class ChartPanel : ObservableObject
             return;
         }
 
-        // 字符串时间列沿用旧格式（相对秒 MM:SS），不走 Unix 时间戳解释
+        // 字符串时间列显示原墙钟时刻（只取当天时间部分，不加时区）
         if (timeMode == TimeDisplayMode.StringTime)
         {
-            Plot.Axes.Left.TickGenerator = new TimeTickGenerator { UnixTime = false, UnixTimeScale = 1 };
+            double wallOffset = first.Column.Data.GetTimeDisplayOffsetSeconds(first.Column.Name);
+            Plot.Axes.Left.TickGenerator = new TimeTickGenerator
+            {
+                UnixTimeScale = 1,
+                UnixOffsetSeconds = wallOffset
+            };
             IsYAxisTime = true;
-            IsYAxisUnixTime = false;
             YAxisUnixScale = 1;
-            YAxisUnixOffset = 0;
+            YAxisUnixOffset = wallOffset;
             CurrentYSpan = maxY - minY;
             return;
         }
@@ -405,12 +412,10 @@ public partial class ChartPanel : ObservableObject
         double unixOffset = first.Column.Data.GetTimeDisplayOffsetSeconds(first.Column.Name);
         Plot.Axes.Left.TickGenerator = new TimeTickGenerator
         {
-            UnixTime = true,
             UnixTimeScale = unixScale,
             UnixOffsetSeconds = unixOffset
         };
         IsYAxisTime = true;
-        IsYAxisUnixTime = unixOffset == 0;
         YAxisUnixScale = unixScale;
         YAxisUnixOffset = unixOffset;
         CurrentYSpan = maxY - minY;
@@ -691,14 +696,13 @@ public partial class ChartPanel : ObservableObject
 
             if (IsXAxisTime && xRange.HasValue)
             {
-                // 字符串时间列沿用旧刻度；数值时间戳只有右键切成时间格式后才按 Unix 解释
+                // 字符串时间列显示原墙钟时刻；数值时间戳从 00:00:00 起累加
                 bool stringTime = XAxisColumnName != null
                     && GetTimeDisplayMode(XAxisColumnName) == TimeDisplayMode.StringTime;
                 Plot.Axes.Bottom.TickGenerator = new TimeTickGenerator
                 {
-                    UnixTime = !stringTime,
                     UnixTimeScale = stringTime ? 1 : XAxisUnixScale,
-                    UnixOffsetSeconds = stringTime ? 0 : XAxisUnixOffset
+                    UnixOffsetSeconds = XAxisUnixOffset
                 };
             }
             else
