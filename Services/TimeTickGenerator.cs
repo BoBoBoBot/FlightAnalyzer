@@ -24,6 +24,9 @@ public class TimeTickGenerator : ScottPlot.ITickGenerator
     /// <summary>时间戳单位换算系数（值 × 系数 = 秒）：秒 1、毫秒 1e-3、微秒 1e-6</summary>
     public double UnixTimeScale { get; set; } = 1;
 
+    /// <summary>相对时间列的起点偏移（秒）；Unix 时间戳列为 0</summary>
+    public double UnixOffsetSeconds { get; set; }
+
     public ScottPlot.Tick[] Ticks { get; private set; } = [];
 
     public void Regenerate(ScottPlot.CoordinateRange range, ScottPlot.Edge edge, ScottPlot.PixelLength size,
@@ -50,7 +53,7 @@ public class TimeTickGenerator : ScottPlot.ITickGenerator
 
         for (int attempt = 0; attempt < 4; attempt++)
         {
-            (positions, labels) = TimeAxisFormatter.BuildTicks(range.Min, range.Max, target, UnixTime, UnixTimeScale);
+            (positions, labels) = TimeAxisFormatter.BuildTicks(range.Min, range.Max, target, UnixTime, UnixTimeScale, UnixOffsetSeconds);
             if (positions.Length <= 2) break;
 
             float total = 0;

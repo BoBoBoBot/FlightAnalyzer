@@ -1,6 +1,21 @@
 namespace FlightAnalyzer.Models;
 
 /// <summary>
+/// 列的时间显示方式。默认 Raw：一律按存储数值显示，导入时不自动套时间格式。
+/// 其余三种由右键图例标签手动指定，s/ms/μs 表示该列原始数据的单位类型。
+/// </summary>
+public enum TimeDisplayMode
+{
+    /// <summary>原始数值</summary>
+    Raw,
+    /// <summary>CSV 中原本就是字符串时间格式的列，沿用旧的时间刻度与显示</summary>
+    StringTime,
+    Seconds,
+    Milliseconds,
+    Microseconds
+}
+
+/// <summary>
 /// 一次飞行的数据，包含多个参数列
 /// </summary>
 public class FlightData
@@ -54,6 +69,12 @@ public class FlightData
     public HashSet<string> TimeColumns { get; set; } = new();
 
     /// <summary>
+    /// CSV 中按字符串时间格式解析出来的列。只有这些列默认按时间显示；
+    /// 数值时间戳（含从 0 开始的相对时间戳）默认按原始数值显示，需右键手动切换。
+    /// </summary>
+    public HashSet<string> StringTimeColumns { get; set; } = new();
+
+    /// <summary>
     /// 值为 Unix 秒（绝对时间）的时间列。这类列不做"减首行"归一化，
     /// 坐标轴与图例直接按 yyyy-MM-dd HH:mm:ss 显示。
     /// </summary>
@@ -81,7 +102,45 @@ public class FlightData
     public int PointCount => Time.Length;
 
     /// <summary>
-    /// 判断某列是否为时间列（决定图表该用时间刻度还是数字刻度）。
+    /// 判断某列是否为时间列（导入阶段的数据语义；不再决定图表的显示格式）。
     /// </summary>
     public bool IsTimeColumn(string columnName) => TimeColumns.Contains(columnName);
+
+    /// <summary>
+    /// 右键图例标签设置的显示模式；未设置的列一律按原始数值显示。
+    /// </summary>
+    public Dictionary<string, TimeDisplayMode> TimeDisplayModes { get; set; } = new();
+
+    /// <summary>
+    /// 存储值还原为原始值的乘数（如列名 ms 的列被归一化成秒，这里记 1000）。
+    /// 用于把用户选的单位正确套回原始数据，而不是套在已归一化的存储值上。
+    /// </summary>
+    public Dictionary<string, double> RawValueFactors { get; set; } = new();
+
+    public TimeDisplayMode GetTimeDisplayMode(string columnName)
+        => TimeDisplayModes.TryGetValue(columnName, out var mode)
+            ? mode
+            : StringTimeColumns.Contains(columnName) ? TimeDisplayMode.StringTime : TimeDisplayMode.Raw;
+
+    /// <summary>显示模式下：存储值 × 该系数 = Unix 秒</summary>
+    public double GetTimeDisplayScale(string columnName)
+    {
+        double unit = GetTimeDisplayMode(columnName) switch
+        {
+            TimeDisplayMode.Seconds => 1.0,
+            TimeDisplayMode.Milliseconds => 1e-3,
+            TimeDisplayMode.Microseconds => 1e-6,
+            _ => 1.0
+        };
+        double rawFactor = RawValueFactors.TryGetValue(columnName, out double f) ? f : 1.0;
+        return unit * rawFactor;
+    }
+
+    /// <summary>相对时间列的起点（Unix 秒）；Unix 时间戳列为 0</summary>
+    public double GetTimeDisplayOffsetSeconds(string columnName)
+        // start 是 CSV 里的墙钟时间（Kind=Unspecified），按本地时区折算成 Unix 秒；
+        // 格式化时 epoch+秒 再 ToLocalTime，正好还原成原墙钟时间。
+        => TimeColumnStartTimes.TryGetValue(columnName, out var start)
+            ? new DateTimeOffset(start).ToUnixTimeSeconds()
+            : 0;
 }

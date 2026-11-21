@@ -1,4 +1,5 @@
 using System.Globalization;
+using FlightAnalyzer.Models;
 
 namespace FlightAnalyzer.Services;
 
@@ -64,7 +65,9 @@ public static class TimeAxisFormatter
 
     /// <summary>生成时间刻度：位置数组 + 对应标签</summary>
     /// <param name="unixTime">位置值为 Unix 秒时按日期时间显示</param>
-    public static (double[] Positions, string[] Labels) BuildTicks(double min, double max, int targetTicks = 8, bool unixTime = false, double unixScale = 1)
+    /// <param name="offsetSeconds">相对时间列的起点偏移（秒），Unix 时间戳列为 0</param>
+    public static (double[] Positions, string[] Labels) BuildTicks(double min, double max, int targetTicks = 8,
+        bool unixTime = false, double unixScale = 1, double offsetSeconds = 0)
     {
         if (double.IsNaN(min) || double.IsNaN(max) || double.IsInfinity(min) || double.IsInfinity(max) || max <= min)
             return (Array.Empty<double>(), Array.Empty<string>());
@@ -85,7 +88,7 @@ public static class TimeAxisFormatter
         var labels = new string[positions.Count];
         for (int i = 0; i < positions.Count; i++)
             labels[i] = unixTime
-                ? FormatDateTime(positions[i], step, max - min, scale)
+                ? FormatDateTime(positions[i], step, max - min, scale, offsetSeconds)
                 : Format(positions[i], step);
 
         return (positions.ToArray(), labels);
@@ -132,13 +135,16 @@ public static class TimeAxisFormatter
     /// <summary>
     /// 时间戳 → 日期时间文本；跨天显示月-日，否则只显示时分秒。
     /// <paramref name="scale"/> 是"值 × scale = 秒"，用于毫秒/微秒时间戳。
+    /// <paramref name="decimals"/> 传 0/3/6 时按该单位最高精度输出（图例标签、十字线标签）；
+    /// 传 -1 时按刻度步长自适应（坐标轴刻度，避免长标签挤在一起）。
     /// </summary>
-    public static string FormatDateTime(double unixValue, double step, double span, double scale = 1)
+    public static string FormatDateTime(double unixValue, double step, double span,
+        double scale = 1, double offsetSeconds = 0, int decimals = -1)
     {
         if (double.IsNaN(unixValue) || double.IsInfinity(unixValue))
             return "--";
 
-        double seconds = unixValue * scale;
+        double seconds = unixValue * scale + offsetSeconds;
         double stepSeconds = step * scale;
         double spanSeconds = span * scale;
 
@@ -148,23 +154,38 @@ public static class TimeAxisFormatter
 
         bool showDate = spanSeconds >= 86400 || stepSeconds >= 3600;
         string datePart = showDate ? dt.ToString("MM-dd ", CultureInfo.InvariantCulture) : "";
+        string timePart = dt.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
 
-        if (stepSeconds >= 1)
-            return datePart + dt.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        int digits = decimals >= 0
+            ? Math.Min(decimals, 6)
+            : stepSeconds >= 1 ? 0 : stepSeconds >= 0.1 ? 1 : stepSeconds >= 0.01 ? 2 : 3;
+        if (digits == 0)
+            return datePart + timePart;
 
-        int decimals = stepSeconds >= 0.1 ? 1 : stepSeconds >= 0.01 ? 2 : 3;
-        string frac = dt.ToString("fff", CultureInfo.InvariantCulture)[..decimals];
-        return datePart + dt.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "." + frac;
+        string millis = dt.ToString("fff", CultureInfo.InvariantCulture);
+        string micros = (dt.Ticks % TimeSpan.TicksPerSecond / 10L).ToString("D6", CultureInfo.InvariantCulture);
+        string frac = digits <= 3 ? millis[..digits] : micros[..digits];
+        return datePart + timePart + "." + frac;
     }
 
-    /// <summary>鼠标悬停的日期时间文本（按跨度决定精度）</summary>
-    public static string FormatHoverDateTime(double unixValue, double span, double scale = 1)
+    /// <summary>鼠标悬停的日期时间文本；decimals 指定时按该单位最高精度显示</summary>
+    public static string FormatHoverDateTime(double unixValue, double span,
+        double scale = 1, double offsetSeconds = 0, int decimals = -1)
     {
         double spanSeconds = span * scale;
         double step = spanSeconds <= 2 ? 0.001 : spanSeconds <= 30 ? 0.01 : spanSeconds <= 600 ? 0.1 : 1;
         // step 是"秒"单位，换算回原始单位再格式化
-        return FormatDateTime(unixValue, step / scale, span, scale);
+        return FormatDateTime(unixValue, step / scale, span, scale, offsetSeconds, decimals);
     }
+
+    /// <summary>原始数据类型对应的最高显示精度：秒 0 位、毫秒 3 位、微秒 6 位</summary>
+    public static int DecimalsForMode(TimeDisplayMode mode) => mode switch
+    {
+        TimeDisplayMode.Seconds => 0,
+        TimeDisplayMode.Milliseconds => 3,
+        TimeDisplayMode.Microseconds => 6,
+        _ => -1
+    };
 
     /// <summary>鼠标悬停标签：按当前可视跨度决定小数位</summary>
     public static string FormatHover(double seconds, double span)

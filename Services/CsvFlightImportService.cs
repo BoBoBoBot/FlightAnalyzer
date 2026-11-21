@@ -184,7 +184,12 @@ public class CsvFlightImportService : IFlightImportService
 
             int numberHits = columnNumberHits.GetValueOrDefault(colName);
             if (timeHits >= numberHits)
+            {
                 flight.TimeColumns.Add(colName);
+                // 只有从文本解析出的时间列沿用自己的时间格式；数值时间戳不进这里，
+                // 默认按原始数值显示，除非用户在图例标签右键手动切换。
+                flight.StringTimeColumns.Add(colName);
+            }
         }
 
         // 设置时间轴（用行号或第一列）
@@ -224,6 +229,9 @@ public class CsvFlightImportService : IFlightImportService
                     if (!double.IsNaN(colValues[i]))
                         colValues[i] *= unitFactor;
                 }
+                // 记录还原系数：用户右键选"原始数据类型"时，单位要套在原始值上，
+                // 而不是套在已归一化成秒的存储值上。
+                flight.RawValueFactors[colName] = 1.0 / unitFactor;
             }
 
             flight.TimeColumns.Add(colName);
@@ -271,7 +279,10 @@ public class CsvFlightImportService : IFlightImportService
             if (firstTickIdx >= 0)
             {
                 long baseTicks = ticksList[firstTickIdx]!.Value;
-                flight.TimeColumnStartTimes[colName] = new DateTime(baseTicks);
+                // 只有减首行时存储值才是相对秒数，需要起点还原时间；
+                // 关闭差值时存储值已是绝对秒数，不能再叠加起点。
+                if (subtractFirstRowTime)
+                    flight.TimeColumnStartTimes[colName] = new DateTime(baseTicks);
 
                 // 关闭差值时原点取 0，即保留原始绝对时间
                 long origin = subtractFirstRowTime ? baseTicks : 0;

@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using FlightAnalyzer.Models;
 using FlightAnalyzer.Services;
 using FlightAnalyzer.ViewModels;
 using ScottPlot;
@@ -258,35 +259,17 @@ public partial class MainWindow : Window
 
                 // 根据X轴模式格式化标签（只设置一次）
                 if (i == 0)
-                {
-                    if (panel.IsXAxisUnixTime)
-                    {
-                        // X 轴是 Unix 绝对时间 → 显示日期时间
-                        panel.VerticalLine.LabelText = TimeAxisFormatter.FormatHoverDateTime(coord.X, panel.CurrentXSpan, panel.XAxisUnixScale);
-                    }
-                    else if (panel.IsXAxisTime)
-                    {
-                        // X 轴是时间列 → 秒数转时间文本（精度随缩放跨度自适应）
-                        panel.VerticalLine.LabelText = TimeAxisFormatter.FormatHover(coord.X, panel.CurrentXSpan);
-                    }
-                    else
-                    {
-                        // 索引模式/普通数值列：直接显示数值，避免中文编码问题
-                        panel.VerticalLine.LabelText = coord.X.ToString("F1");
-                    }
-                }
+                    panel.VerticalLine.LabelText = FormatXAxisHoverText(panel, coord.X);
                 i++;
             }
 
             // 同步更新被用作X轴的曲线的标签
-            if (panel.IsXAxisTime)
+            if (panel.IsXAxisTime && panel.XAxisColumnName != null)
             {
                 var xAxisCurve = panel.Curves.FirstOrDefault(c => c.Column.Name == panel.XAxisColumnName);
                 if (xAxisCurve != null)
                 {
-                    string xStr = panel.IsXAxisUnixTime
-                        ? TimeAxisFormatter.FormatHoverDateTime(mouseX, panel.CurrentXSpan, panel.XAxisUnixScale)
-                        : TimeAxisFormatter.FormatHover(mouseX, panel.CurrentXSpan);
+                    string xStr = FormatXAxisHoverText(panel, mouseX);
                     xAxisCurve.LegendText = $"{xAxisCurve.FileName} - {xAxisCurve.Name}: {xStr}";
                 }
             }
@@ -737,7 +720,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 曲线标签右键菜单：作为横坐标 / 按索引排列 / 移除曲线
+    /// 曲线标签右键菜单：作为横坐标 / 按索引排列 / 时间显示模式 / 移除曲线
     /// </summary>
     private ContextMenu BuildCurveContextMenu(ChartPanel panel, CurveItem curve)
     {
@@ -761,6 +744,41 @@ public partial class MainWindow : Window
         var miIndex = new MenuItem { Header = "按索引排列（取消）", FontSize = 13 };
         miIndex.Click += (_, _) => XAxisMode_IndexBased_Click_ForPanel(panel);
         cm.Items.Add(miIndex);
+
+        cm.Items.Add(new Separator());
+
+        // 时间显示模式：s/ms/μs 表示该列原始数据的单位类型，
+        // 切换后图例标签与十字线标签按该单位的最高精度显示时间
+        var currentMode = curve.Column.Data.GetTimeDisplayMode(curve.Column.Name);
+        var miTime = new MenuItem { Header = "时间显示", FontSize = 13 };
+        foreach (var (mode, header) in new[]
+        {
+            (TimeDisplayMode.Raw, "原始数值"),
+            (TimeDisplayMode.StringTime, "字符串时间格式（原样）"),
+            (TimeDisplayMode.Seconds, "秒（s，秒精度）"),
+            (TimeDisplayMode.Milliseconds, "毫秒（ms，毫秒精度）"),
+            (TimeDisplayMode.Microseconds, "微秒（μs，微秒精度）")
+        })
+        {
+            var item = new MenuItem
+            {
+                Header = header,
+                FontSize = 13,
+                IsCheckable = true,
+                IsChecked = currentMode == mode
+            };
+            item.Click += (_, _) =>
+            {
+                curve.Column.Data.TimeDisplayModes[curve.Column.Name] = mode;
+                // 该曲线若是第一条，Refresh 会重建 Y 轴刻度生成器并重算坐标范围；
+                // 若被用作 X 轴，X 轴刻度也在这里同步重建。
+                panel.Refresh();
+                if (_vm != null)
+                    _vm.StatusText = $"{curve.Name}: 显示模式已切换为 {header}";
+            };
+            miTime.Items.Add(item);
+        }
+        cm.Items.Add(miTime);
 
         cm.Items.Add(new Separator());
 
@@ -1167,24 +1185,38 @@ public partial class MainWindow : Window
     /// <summary>
     /// 在散点数据中对指定X值进行线性插值
     /// </summary>
+    /// <summary>X 轴悬停文本：字符串时间列沿用旧格式，数值时间戳按手动选的单位最高精度显示</summary>
+    private static string FormatXAxisHoverText(ChartPanel panel, double value)
+    {
+        if (!panel.IsXAxisTime || panel.XAxisColumnName == null)
+            return value.ToString("F1");
+
+        var mode = panel.GetTimeDisplayMode(panel.XAxisColumnName);
+        return mode == TimeDisplayMode.StringTime
+            ? TimeAxisFormatter.FormatHover(value, panel.CurrentXSpan)
+            : TimeAxisFormatter.FormatHoverDateTime(value, panel.CurrentXSpan,
+                panel.XAxisUnixScale, panel.XAxisUnixOffset, TimeAxisFormatter.DecimalsForMode(mode));
+    }
+
     /// <summary>
-    /// Y 值显示文本：该曲线本身是时间列（或纵轴已是时间轴）时按时间格式输出，
-    /// 否则原始值/插值分别用 G / F3
+    /// Y 值显示文本：原本的字符串时间列沿用旧格式；数值时间戳只有右键切到时间格式才按最高精度输出；
+    /// 其余按原始值/插值分别用 G / F3
     /// </summary>
     private static string FormatYText(ChartPanel panel, CurveItem curve, double value, bool interpolated)
     {
-        bool isUnixCurve = curve.Column.Data.AbsoluteTimeColumns.Contains(curve.Column.Name);
-        if (isUnixCurve || panel.IsYAxisUnixTime)
-        {
-            double scale = curve.Column.Data.AbsoluteTimeScales.TryGetValue(curve.Column.Name, out double sc)
-                ? sc
-                : panel.YAxisUnixScale;
-            return TimeAxisFormatter.FormatHoverDateTime(value, panel.CurrentYSpan, scale);
-        }
-
-        bool isTimeCurve = curve.Column.Data.IsTimeColumn(curve.Column.Name);
-        if (isTimeCurve || panel.IsYAxisTime)
+        var data = curve.Column.Data;
+        var mode = data.GetTimeDisplayMode(curve.Column.Name);
+        // 原本就是字符串时间的列沿用旧格式（相对秒 MM:SS）
+        if (mode == TimeDisplayMode.StringTime)
             return TimeAxisFormatter.FormatHover(value, panel.CurrentYSpan);
+
+        if (mode != TimeDisplayMode.Raw)
+        {
+            return TimeAxisFormatter.FormatHoverDateTime(value, panel.CurrentYSpan,
+                data.GetTimeDisplayScale(curve.Column.Name),
+                data.GetTimeDisplayOffsetSeconds(curve.Column.Name),
+                TimeAxisFormatter.DecimalsForMode(mode));
+        }
 
         return interpolated ? value.ToString("F3") : value.ToString("G");
     }
