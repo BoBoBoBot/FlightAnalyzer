@@ -801,6 +801,24 @@ public partial class MainWindow : Window
     {
         var cm = new ContextMenu();
 
+        /* [PATCH-ANALYSIS-CHARTMENU] 图表空白区右键: 自动缩放 / 清除本图表 */
+        var miAutoScale = new MenuItem { Header = "自动缩放", FontSize = 13 };
+        miAutoScale.Click += (_, _) =>
+        {
+            panel.Refresh();   /* suppressAutoScale=false ⇒ 重算所有曲线包围盒并 SetLimits */
+            if (_vm != null) _vm.StatusText = $"{panel.Title}: 已自动缩放";
+        };
+        cm.Items.Add(miAutoScale);
+
+        var miClear = new MenuItem { Header = "清除本图表", FontSize = 13 };
+        miClear.Click += (_, _) =>
+        {
+            panel.ClearCurves();
+            if (_vm != null) _vm.StatusText = $"{panel.Title}: 已清除本图表曲线";
+        };
+        cm.Items.Add(miClear);
+        cm.Items.Add(new Separator());
+
         // 按索引排列
         var miIndex = new MenuItem { Header = "按索引排列", FontSize = 13 };
         miIndex.Click += (_, _) => XAxisMode_IndexBased_Click_ForPanel(panel);
