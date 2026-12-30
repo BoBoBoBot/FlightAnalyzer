@@ -23,6 +23,9 @@ public partial class FileNode : ObservableObject
 
     [ObservableProperty]
     private bool _isExpanded = true;
+
+    /// <summary>[PATCH-ANALYSIS-RENAME] 通知文件名变更（内存重命名后刷新左侧树显示）</summary>
+    public void NotifyFileNameChanged() => OnPropertyChanged(nameof(FileName));
 }
 
 public partial class ColumnNode : ObservableObject
@@ -44,6 +47,9 @@ public partial class ColumnNode : ObservableObject
 
     /// <summary>通知名称变更（供外部修改Name后刷新UI）</summary>
     public void NotifyNameChanged() => OnPropertyChanged(nameof(Name));
+
+    /// <summary>[PATCH-ANALYSIS-RENAME] 通知所属文档名变更</summary>
+    public void NotifyParentFileNameChanged() => OnPropertyChanged(nameof(ParentFileName));
 }
 
 public partial class CurveItem : ObservableObject
@@ -1019,6 +1025,67 @@ public partial class MainViewModel : ObservableObject
         FileTree.Clear();
         PlottedColumns.Clear();
         StatusText = "已清空";
+    }
+
+    /// <summary>
+    /// [PATCH-ANALYSIS-RENAME] 内存重命名文档（不写磁盘/不改 CSV，有效期至程序完全关闭）。
+    /// 同步刷新：FileNode.FileName（树）/ ColumnNode.ParentFileName（拖拽与查找）/
+    /// FlightData.Name / CurveItem.FileName+LegendText（自定义图例浮层）/ 各图表 scatter.LegendText /
+    /// PlottedColumns 与 IsPlotted 标记 / 状态栏。空名、非法字符、重名均拒绝。
+    /// </summary>
+    public bool RenameFile(FileNode file, string newName)
+    {
+        newName = newName.Trim();
+        if (string.IsNullOrEmpty(newName)) { StatusText = "重命名失败：名称不能为空"; return false; }
+        if (newName.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
+        { StatusText = "重命名失败：名称含非法字符"; return false; }
+        if (FileTree.Any(f => f != file && string.Equals(f.FileName, newName, StringComparison.OrdinalIgnoreCase)))
+        { StatusText = $"重命名失败：已存在同名文档 \"{newName}\""; return false; }
+
+        string oldName = file.FileName;
+        if (string.Equals(oldName, newName, StringComparison.Ordinal)) return true;
+
+        file.FileName = newName;
+        file.Data.Name = newName;
+        file.NotifyFileNameChanged();
+
+        foreach (var col in file.Columns)
+        {
+            col.ParentFileName = newName;
+            col.NotifyParentFileNameChanged();
+        }
+
+        foreach (var panel in ChartPanels)
+        {
+            bool touched = false;
+            foreach (var curve in panel.Curves)
+            {
+                if (curve.FileName != oldName) continue;
+                touched = true;
+                curve.FileName = newName;
+                // 图例浮层显示的是 LegendText：保留已有的悬停后缀（": 12.3" / ": [--]" 等），只替换文件名前缀
+                string prefix = oldName + " - ";
+                string suffix = curve.LegendText.StartsWith(prefix, StringComparison.Ordinal)
+                    ? curve.LegendText.Substring(prefix.Length)
+                    : curve.Name + (curve.LegendText.Length > 0 && curve.LegendText.Contains(':')
+                        ? curve.LegendText.Substring(curve.LegendText.IndexOf(':')) : "");
+                curve.LegendText = newName + " - " + suffix;
+            }
+            if (touched)
+            {
+                // 重建 ScottPlot scatter 的 LegendText（Refresh 内部用 curve.FileName 生成）
+                panel.Refresh();
+                panel.RequestRender();
+            }
+        }
+
+        UpdatePlottedColumns();
+        // 状态栏若正显示旧文件名，同步替换为新名，避免残留旧名
+        if (StatusText == $"当前:[{oldName}]")
+            StatusText = $"当前:[{newName}]";
+        else
+            StatusText = $"已重命名：{oldName} → {newName}";
+        return true;
     }
 
     /// <summary>

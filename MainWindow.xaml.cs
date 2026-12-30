@@ -1099,6 +1099,16 @@ public partial class MainWindow : Window
     /// - ColumnNode (IsComputed): "编辑公式" / "删除列" / "添加公式列"
     /// - ColumnNode (普通): "添加公式列"
     /// </summary>
+    /// <summary>[PATCH-ANALYSIS-RENAME] 文件节点重命名（仅内存，有效期至程序关闭）</summary>
+    private void ShowRenameFileDialog(FileNode fileNode)
+    {
+        if (_vm == null) return;
+        var others = _vm.FileTree.Where(f => f != fileNode).Select(f => f.FileName);
+        var dialog = new RenameFileDialog(fileNode.FileName, others) { Owner = this };
+        if (dialog.ShowDialog() == true)
+            _vm.RenameFile(fileNode, dialog.NewName);
+    }
+
     private void DataTreeView_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
         var treeViewItem = FindVisualParent<TreeViewItem>(e.OriginalSource as DependencyObject);
@@ -1111,6 +1121,7 @@ public partial class MainWindow : Window
 
             var cm = new ContextMenu();
             AddMenuItem(cm, "添加公式列", "\uE948", () => ShowAddComputedColumnDialog(fileNode));
+            AddMenuItem(cm, "重命名", "\uE8AC", () => ShowRenameFileDialog(fileNode));
             cm.Items.Add(new Separator());
             AddMenuItem(cm, "删除此文件", "\uE74D", () => DeleteFileNode(fileNode));
             cm.IsOpen = true;
