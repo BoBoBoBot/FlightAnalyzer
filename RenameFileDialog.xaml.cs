@@ -20,6 +20,12 @@ public partial class RenameFileDialog : Window
         NameBox.Focus();
     }
 
+    /// <summary>输入变化时清掉上一次的错误提示，避免改了名字后仍显示"名称不能为空"</summary>
+    private void NameBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        ErrorText.Text = string.Empty;
+    }
+
     private void NameBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)

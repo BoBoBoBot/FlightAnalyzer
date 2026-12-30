@@ -1,7 +1,7 @@
 <Window x:Class="FlightAnalyzer.RenameFileDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="重命名文档" Height="175" Width="420"
+        Title="重命名文档" Height="220" Width="440"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize">
     <Grid Margin="20">
@@ -16,6 +16,7 @@
                    FontSize="13" Margin="0,0,0,6"/>
         <TextBox Grid.Row="1" x:Name="NameBox" Height="32" Padding="8,6"
                  VerticalContentAlignment="Center" FontSize="13"
+                 TextChanged="NameBox_TextChanged"
                  PreviewKeyDown="NameBox_PreviewKeyDown"/>
         <TextBlock Grid.Row="2" x:Name="ErrorText" Foreground="#E74856" FontSize="12"
                    Margin="0,6,0,0" TextWrapping="Wrap"/>
